@@ -150,6 +150,17 @@ class Handler(BaseHTTPRequestHandler):
                 configured = bool(model and OpenAICompatLLM(model).api_key)
                 return self._reply({"projects": ws.list(), "configured": configured, "root": str(ws.root),
                                     "examples": list(self.server.examples)})
+            if match := re.fullmatch(r"/api/([a-f0-9]{12})/board/([0-9]{3,18})/([a-zA-Z0-9_-]{1,128})\.jpg", path):
+                from va.studio.board_still import board_still
+
+                jpeg = board_still(ws, *match.groups())
+                if jpeg is None:
+                    return self.send_error(404)
+                self._headers(200, "image/jpeg", len(jpeg))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(jpeg)
+                return
             if match := re.fullmatch(r"/api/([a-f0-9]{12})/media", path):
                 name = parse_qs(req.query).get("name", [""])[0]
                 base = ws.project(match[1]) / "materials"

@@ -84,7 +84,7 @@ export function storyboardNotes(p: Project, lines: Shot[]) {
     if (id) shots.add(positions.get(id)!);
     checks.set(text, shots);
   }
-  for (const id of drawings) add("动画没能画好，可以重写分镜或更换画面。", id);
+
   for (const { code = "", line, from, detail } of p.plan!.issues || []) {
     if (line && drawings.has(line) && visualChecks.has(code)) continue;
     if (
@@ -144,7 +144,33 @@ export function storyboardNotes(p: Project, lines: Shot[]) {
       if (!replaced.has(id)) add(messages.get("NO_SOURCE_AUDIO")!, id);
     } else add(warning);
   }
+  // Resolve against the current draft, including reordered and deleted shots.
+  // Drawing failures have their own action and do not belong in optional notes.
+  const affected = new Set([
+    ...(p.productionIssue?.shots || []),
+    ...gaps.keys(),
+  ]);
+  const pending = lines
+    .filter(
+      ({ id, visual }) =>
+        (visual.type === "user" && !visual.asset) ||
+        (affected.has(id) && !replaced.has(id)),
+    )
+    .map((row) => row.id);
+  const eligible =
+    p.mode === "online" &&
+    p.stage === "board" &&
+    !p.hasPreview &&
+    p.productionIssue?.code === "illustration"
+      ? p.redrawableShots
+      : [];
+  const retry = pending.filter(
+    (id) => drawings.has(id) && eligible?.includes(id),
+  );
   return {
+    pending,
+    retry,
+    manual: pending.filter((id) => !retry.includes(id)),
     gaps: lines.flatMap(({ id }, index) =>
       gaps.has(id) ? [{ id, number: index + 1, seconds: gaps.get(id) }] : [],
     ),

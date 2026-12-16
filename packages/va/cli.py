@@ -230,6 +230,9 @@ def _cmd_plan(args) -> int:
     from va.answers import brief_for_edit, chosen_direction
 
     run = Path(args.run_dir)
+    if args.redraw and (not args.reuse_plan or not args.script_only or args.offline or args.reuse_sourcing):
+        print("重画动画需要在线处理已有分镜，请使用 --reuse-plan --script-only。", file=sys.stderr)
+        return 2
     if args.reuse_sourcing:
         args.reuse_plan = True
     if args.offline:
@@ -291,10 +294,28 @@ def _cmd_plan(args) -> int:
             print(f"Missing plan: {saved_plan}", file=sys.stderr)
             return 2
         plan = json.loads(saved_plan.read_text(encoding="utf-8"))
-        _apply_generation_limits(plan, brief)
         if plan.get("direction_id") and plan["direction_id"] != want:
             print("Saved plan belongs to another direction. Generate a new plan.", file=sys.stderr)
             return 2
+        if args.redraw:
+            # Repaint only the empty shots on the fork. Never run sourcing, TTS
+            # or the director here, even when the project permits paid video.
+            from va.agent import illustration
+            from va.agent.planner import story_question
+
+            if (story_question(plan) or not illustration.allowed(brief)
+                    or not any(illustration.can_redraw(row) for row in plan.get("lines", []))):
+                print("请先确认当前需要重画的镜头。", file=sys.stderr)
+                return 2
+            artist = OpenAICompatLLM.from_env(fast=True, max_tokens=24000, timeout=300, retries=1)
+            if not illustration.redraw(artist, plan, frame_size(brief, direction), fixed_camera=illustration.fixed_camera(brief)):
+                print("重画动画失败。", file=sys.stderr)
+                return 2
+            _write_json(saved_plan, plan)
+            if plan.get("story"):
+                _write_json(out / "story.json", plan["story"])
+            return 0
+        _apply_generation_limits(plan, brief)
     else:
         llm = OpenAICompatLLM.from_env(max_tokens=40000, timeout=900)
         estimate_first = args.script_only and args.estimate_first
@@ -730,6 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     _visual_options(p)
     p.add_argument("--no-render", action="store_true")
     p.add_argument("--script-only", action="store_true", help="stop before TTS, searches, generation and rendering")
+    p.add_argument("--redraw", action="store_true", help="retry missing code animations with --reuse-plan --script-only")
     p.add_argument("--no-tts", action="store_true", help="disable online narration synthesis, keep local sound")
     p.add_argument("--estimate-first", action="store_true", help="plan before choosing a visual cap (script only)")
     p.add_argument("--no-sound", action="store_true", help="skip narration, music, ambience and source sound")

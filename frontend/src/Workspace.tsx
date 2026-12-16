@@ -252,8 +252,10 @@ export function Workspace({
       (action === "understand" ||
         (action === "confirm" && extra.online === true) ||
         (p.mode === "online" &&
-          ["script", "replan", "render", "revise"].includes(action))) &&
-      (!settings.configured || (needsMedia && uses))
+          ["script", "replan", "render", "revise", "redraw"].includes(
+            action,
+          ))) &&
+      (!settings.configured || (action !== "redraw" && needsMedia && uses))
     ) {
       serviceSettings();
       return;
@@ -474,7 +476,7 @@ export function Workspace({
                 </button>
               </p>
             )}
-            {(p.error || error) && (
+            {(error || (p.error && !(stage === "board" && p.redrawFailed))) && (
               <div className="notice" role="alert">
                 {error || p.error}
                 {error && <button onClick={reload}>重新连接</button>}
@@ -546,7 +548,12 @@ export function Workspace({
                 {stage === "direction" && <Direction {...props} />}
                 {stage === "script" && <Script act={act} />}
                 {stage === "board" && p.plan && (
-                  <Storyboard {...props} locked={locked} reload={reload} />
+                  <Storyboard
+                    {...props}
+                    locked={locked}
+                    reload={reload}
+                    review={p.hasPreview ? () => go("review") : undefined}
+                  />
                 )}
                 {stage === "review" && p.hasPreview && (
                   <Review {...props} board={() => go("board")} />

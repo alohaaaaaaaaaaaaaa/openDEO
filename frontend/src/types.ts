@@ -183,6 +183,8 @@ export type Project = Summary & {
     adapt?: { seconds: number; budget: number };
   };
   repairedShots?: string[];
+  redrawableShots?: string[];
+  redrawFailed?: boolean;
   gaps: { id: string; needed_seconds?: number }[];
   warnings: string[];
 };

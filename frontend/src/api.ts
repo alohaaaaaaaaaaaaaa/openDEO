@@ -75,6 +75,7 @@ export const tasks: Record<string, string> = {
   answers: "保存你的选择",
   script: "编排画面与声音",
   replan: "重新编排镜头",
+  redraw: "补画未完成的动画",
   render: "合成画面与声音",
   revise: "按你的意见修改",
   deliver: "制作高清成片",
@@ -120,3 +121,10 @@ export const timecode = (s: number) =>
   [Math.floor(s / 60), Math.floor(s % 60)]
     .map((t) => String(t).padStart(2, "0"))
     .join(":");
+
+export function durationText(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = Number((seconds % 60).toFixed(2));
+  if (!minutes) return rest + " 秒";
+  return rest ? minutes + " 分 " + rest + " 秒" : minutes + " 分钟";
+}

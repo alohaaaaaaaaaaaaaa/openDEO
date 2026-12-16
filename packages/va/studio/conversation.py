@@ -894,7 +894,8 @@ def prepare_job(chat, state, action, body, *, confirmed):
     rows = requests(chat)
     if not rows:
         return
-    if body.get("keepOutstanding") is True and action in ("local", "render", "restore", "deliver"):
+    # An artwork retry has no writing pass. Keep pending requests for the editor.
+    if action == "redraw" or body.get("keepOutstanding") is True and action in ("local", "render", "restore", "deliver"):
         body["_chat_keep"] = rows
         return
     active = [r for r in rows if "at_s" not in r or r["run"] == state["run"]]

@@ -731,9 +731,6 @@ aside.assistant footer .muted {
   background: white;
   gap: 12px 24px;
 }
-.storyHeading .productionNotice {
-  margin-top: 12px;
-}
 .productionNotice [role="status"] {
   flex: 1 1 300px;
 }

@@ -25,7 +25,7 @@ from va.answers import apply_answers, draft_text, legacy_draft
 from va.creative import DRAFT_NAME, clean_note, is_creative
 from va.media.ffmpeg import ffmpeg
 from va.studio import conversation, library
-from va.studio.recovery import adapt_fork, inspect_run, record_story_answer
+from va.studio.recovery import adapt_fork, inspect_run, record_story_answer, redrawable_shots
 
 DELIVERY_MESSAGES = {
     "visual_gaps": "有画面缺口，请回到分镜补齐",
@@ -40,7 +40,7 @@ DELIVERY_MESSAGES = {
     "media_format": "输出格式与预期不符",
 }
 
-ACTIONS = {"local", "understand", "answers", "script", "replan", "render", "revise", "deliver", "restore"}
+ACTIONS = {"local", "understand", "answers", "script", "replan", "redraw", "render", "revise", "deliver", "restore"}
 
 # Older browser windows only use these markers. Never forward lines from job.log.
 _PROGRESS = {
@@ -53,6 +53,7 @@ _PROGRESS = {
 # can contain arbitrary text, keys, and paths, so only send our own wording.
 _MISSING_PICTURE = "有镜头缺少画面，请回到分镜补充或替换素材。"
 _UNFINISHED_ART = "有动画没能画好，请重写分镜或更换画面。"
+_REDRAW_FAILED = "这次没能补好动画，已保留原分镜。可以再试一次，或为这些镜头换画面。"
 _JOB_LOG_HINT = "详情见项目内的 job.log。"
 _JOB_ERRORS = (
     (r"submission uncertain", "生成请求可能已提交，请先在服务平台查看任务，避免重复计费。"),
@@ -274,6 +275,7 @@ def _board(run: Path, edits: list[dict], *, base=None) -> dict:
     candidates = {r["id"]: r for r in plan["lines"]}
     shots = []
     used_ids = set()
+    replaced_drawings = set()
     cards = _cards(run)
     if not isinstance(edits, list) or not edits:
         raise ValueError("至少保留一个镜头。")
@@ -309,6 +311,8 @@ def _board(run: Path, edits: list[dict], *, base=None) -> dict:
             card = cards.get(aid, {})
             if card.get("kind") not in ("image", "video"):
                 raise ValueError("请从当前项目选择已有的图片或视频。")
+            if line.pop("art_error", None):
+                replaced_drawings.add(lid)
             if v.get("type") != "user" or aid != v.get("asset"):
                 v = line["visual"] = {"type": "user", "asset": aid}
                 line["shot_role"] = "footage"
@@ -409,6 +413,10 @@ def _board(run: Path, edits: list[dict], *, base=None) -> dict:
         if shots[0]["visual"].get("type") == "text_card":
             plan["title"] = shots[0]["visual"]["text"]
     plan["lines"] = shots
+    if replaced_drawings:
+        plan["issues"] = [issue for issue in plan.get("issues", [])
+                          if issue.get("line") not in replaced_drawings
+                          or issue.get("code") not in ("NEEDS_FOOTAGE", "ART_REVIEW")]
     return plan
 
 
@@ -432,6 +440,33 @@ def _local_changes(run, plan, ops):
     plan["target_s"] = sum(row["est_sec"] for row in plan["lines"])
     time_shots(plan, {}, fps=25)
     plan["target_s"] = plan["total_s"]
+    return plan
+
+
+def _redraw_plan(run: Path, info: dict, body: dict) -> dict:
+    """The confirmed IDs must exactly cover the still-empty shots in the submitted edit."""
+    from va.agent.planner import story_question
+
+    if (info.get("mode") != "online" or info.get("stage") != "board"
+            or info.get("archived") or (run / "m3/animatic.mp4").exists()):
+        raise ValueError("请回到当前分镜再重画动画。")
+    original, _ = _editable_plan(run)
+    if not original or not original.get("lines"):
+        raise ValueError("请先生成分镜。")
+    if story_question(original):
+        raise ValueError("请先回答剪辑师的问题。")
+    edits = body.get("lines")
+    if not isinstance(edits, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in edits
+    ):
+        raise ValueError("请确认需要重画的分镜。")
+    plan = _board(run, edits, base=original)
+    ids = redrawable_shots(run, plan)
+    chosen = body.get("shots")
+    if (not ids or not isinstance(chosen, list) or not all(isinstance(s, str) for s in chosen)
+            or len(chosen) != len(ids) or set(chosen) != set(ids)):
+        raise ValueError("需要重画的镜头已变化，请重新确认。")
+    plan["total_s"] = round(sum(row["est_sec"] for row in plan["lines"]), 3)
     return plan
 
 
@@ -950,6 +985,14 @@ class Workspace:
             issue = inspect_run(run, meta["plan"], cards, opts, review=meta["hasPreview"])
             if issue:
                 meta["productionIssue"] = issue
+                if issue["code"] == "illustration" and meta["stage"] == "board" and not meta["hasPreview"]:
+                    eligible = redrawable_shots(run, meta["plan"])
+                    meta["redrawableShots"] = eligible
+                    if eligible and set(eligible) == set(issue["shots"]):
+                        if meta.get("error") == _REDRAW_FAILED:
+                            meta["redrawFailed"] = True
+                        issue.update(title=f"还差 {len(eligible)} 段动画",
+                                     message="点「让 AI 补画」就能单独重试。想用自己的画面，可以选「调整镜头」。")
                 # The per-shot notice also explains failures saved under the
                 # former generic missing-media message. Keep unrelated errors.
                 if (issue["code"] == "illustration" and meta["stage"] == "board"
@@ -1012,7 +1055,7 @@ class Workspace:
         with self.lock:
             self._editable(p)
             info = load(p / "project.json")
-            if pid in self.active:
+            if pid in self.active or info.get("busy"):
                 raise ValueError("已有任务在运行，请稍后再试。")
             if body.get("run") != info["run"]:
                 raise ValueError("工程已更新，请刷新页面。")
@@ -1024,9 +1067,9 @@ class Workspace:
                     raise ValueError("请检查剪辑选项。")
                 if "limit" in settings and "limit_cny" not in settings:
                     raise ValueError("预算已改用人民币，请刷新页面后重新设置。")
-            if action in ("understand", "script", "replan", "render", "revise", "confirm"):
+            if action in ("understand", "script", "replan", "redraw", "render", "revise", "confirm"):
                 _check_budget(info, body)
-            if action == "understand" and not conversation.configured():
+            if action in ("understand", "redraw") and not conversation.configured():
                 raise ValueError(conversation.SETUP_PROMPT)
             path = p / "conversation.json"
             chat = _chat(p, p / "runs" / info["run"])
@@ -1040,6 +1083,13 @@ class Workspace:
                     body = {**body, "keepOutstanding": True}
             else:
                 body = copy.deepcopy({key: value for key, value in body.items() if not key.startswith("_")})
+                if action == "redraw":
+                    if set(body) - {"run", "lines", "shots", "expectedLimitCny", "estimateFirst"}:
+                        raise ValueError("重画动画时请勿更改制作选项。")
+                    if (chat or {}).get("pending") or self._writers[pid]:
+                        raise ValueError("请等当前操作完成后再重画。")
+                    self._require_complete_import(p)
+                    body["_board"] = _redraw_plan(p / "runs" / info["run"], info, body)
                 # Only direct online production can change these two settings.
                 # Confirmations use the immutable options shown in the proposal.
                 if (action in ("script", "render", "revise", "replan") and info["mode"] == "online"
@@ -1109,11 +1159,17 @@ class Workspace:
                     conversation.finish_job(chat, state, body, not info["error"] or body.get("_chat_saved"))
                     if info.get("error") and not state.get("productionIssue"):
                         conversation.message(chat, state, "本次操作未完成，请查看项目提示。")
-                    if chat["pending"] or chat["todo"] or not info["error"] and action in ("local", "answers", "script", "replan", "understand"):
+                    if chat["pending"] or chat["todo"] or not info["error"] and action in ("local", "answers", "script", "replan", "redraw", "understand"):
                         conversation.propose(chat, state)
                     elif state.get("productionIssue"):
                         issue = state["productionIssue"]
-                        conversation.message(chat, state, issue["title"] + " " + issue["message"])
+                        # A failed retry keeps the same cut. Avoid repeating its
+                        # initial instructions or forwarding arbitrary log text.
+                        text = (_REDRAW_FAILED if action == "redraw" and info["error"] == _REDRAW_FAILED
+                                else issue["title"] + " " + issue["message"])
+                        last = chat["messages"][-1] if chat["messages"] else {}
+                        if (last.get("run"), last.get("role"), last.get("text")) != (state["run"], "assistant", text):
+                            conversation.message(chat, state, text)
                     elif not info["error"]:
                         run = info["run"]
                         preview = f"预览 V{run} 已做好，可以暂停画面告诉我哪里想改。"
@@ -1228,6 +1284,29 @@ class Workspace:
             if not result["direction"] or result["open_questions"] or result["unknown"]:
                 raise ValueError("请在报告里补齐回答并选择有效方向。")
             info["stage"] = "script"
+            return
+        if action == "redraw":
+            plan = body.get("_board") or _redraw_plan(run, info, body)
+            target = _fork(run)
+            try:
+                save(target / "m3/plan.json", plan)
+                self._command(p, "plan", target, "--reuse-plan", "--script-only", "--redraw", "--no-ai")
+                # A failed drawing is not a new version. Keep any successful
+                # shots in a partial retry and let the usual preflight block holes.
+                revised = load(target / "m3/plan.json", {})
+                if not any(row["id"] in body["shots"] and not row.get("art_error")
+                           and row["visual"].get("template") == "illustration"
+                           for row in revised.get("lines", [])):
+                    raise ValueError(_REDRAW_FAILED)
+            except Exception as exc:
+                shutil.rmtree(target, ignore_errors=True)
+                hint = str(exc).removesuffix(_JOB_LOG_HINT)
+                if not any(hint == message for _, message in _JOB_ERRORS):
+                    hint = _REDRAW_FAILED
+                raise ValueError(hint) from None
+            info.update(run=target.name, stage="board")
+            for field in ("export", "delivery"):
+                info.pop(field, None)
             return
         cap = body.get("_approved", 0) if action in ("render", "revise") else options.get("limit_cny", 0)
         if action == "replan" and "planLimitCny" in body:

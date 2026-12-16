@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -33,11 +40,23 @@ import {
 } from "./cuts";
 import type { Card, Project, Shot } from "./types";
 import { useDialog } from "./useDialog";
+import { stillFor } from "./boardStills";
 import "./board.css";
+
+export type BoardActions = {
+  lines: Shot[];
+  cards: Card[];
+  edited: boolean;
+  duration: number;
+  locked: boolean;
+  openEditor: (pending?: string[], index?: number) => void;
+  preview: () => void;
+  changes: (retry: string[]) => Record<string, unknown>[] | undefined;
+};
 
 type BoardProps = {
   project: Project;
-  header?: (lines: Shot[], reveal: (index: number) => void) => React.ReactNode;
+  overview?: (board: BoardActions) => React.ReactNode;
   onRender: (lines: Record<string, unknown>[]) => void;
   notify: (text: string) => void;
   reload: () => void;
@@ -111,7 +130,7 @@ function editableShot(shot: Shot): Shot {
 
 function BoardEditor({
   project,
-  header,
+  overview,
   storage,
   onRender,
   notify,
@@ -119,6 +138,15 @@ function BoardEditor({
   busy,
 }: BoardProps & { storage: string }) {
   const group = useId();
+  const [editing, setEditing] = useState(
+    !overview || project.stage === "review",
+  );
+  // Keep the selection stable while a replacement is being made.
+  const [selection, setSelection] = useState<string[]>([]);
+  const [filtered, filter] = useState(false);
+  const [target, focus] = useState<{ index: number; key: string }>();
+  const lastView = useRef(editing);
+
   const original = project.plan!.lines.map(editableShot);
   const local = project.mode === "local";
   const [draft, setDraft] = useState<Shot[] | null>(() => {
@@ -239,45 +267,92 @@ function BoardEditor({
     }
   }
 
-  function submit() {
-    if (busy || uploading) return;
+  const locked = busy || uploading;
+  const selectedCount = lines.filter(({ id }) => selection.includes(id)).length;
+  const hasSelection = selectedCount > 0 && selectedCount < lines.length;
+  const subset = filtered && hasSelection;
+  function openEditor(pending: string[] = [], index?: number) {
+    setSelection(pending);
+    filter(pending.length > 0 && pending.length < lines.length);
+    setEditing(true);
+    if (index !== undefined) focus({ index, key: "asset" });
+  }
+
+  useLayoutEffect(() => {
+    if (lastView.current !== editing) {
+      lastView.current = editing;
+      const scroller = board.current?.closest(".workmain");
+      if (scroller) scroller.scrollTop = 0;
+      board.current
+        ?.querySelector<HTMLElement>("[data-board-title]")
+        ?.focus({ preventScroll: true });
+    }
+    if (!editing || !target) return;
+    const row = board.current?.querySelector<HTMLElement>(
+      '[data-pos="' + target.index + '"]',
+    );
+    const field = row?.querySelector<HTMLElement>(
+      '[data-key="' + target.key + '"]',
+    );
+    row?.querySelectorAll("details").forEach((panel) => {
+      if (field && panel.contains(field)) panel.open = true;
+    });
+    field?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "center" });
+    focus(undefined);
+  }, [editing, target]);
+
+  function changes(retry: string[] = []) {
+    if (locked) return;
     for (const [i, shot] of lines.entries()) {
       const problem = checkShot(shot, cards, source(shot));
       if (!problem) continue;
+      if (
+        problem.key === "asset" &&
+        missingIllustration(shot) &&
+        retry.includes(shot.id)
+      )
+        continue;
       notify("第 " + (i + 1) + " 镜，" + problem.message);
-      const field = board.current?.querySelector<HTMLElement>(
-        '[data-pos="' + i + '"] [data-key="' + problem.key + '"]',
-      );
-      const row = field?.closest(".cut-row");
-      row?.querySelectorAll("details").forEach((panel) => {
-        if (field && panel.contains(field)) panel.open = true;
-      });
-      field?.focus();
+      filter(false);
+      setEditing(true);
+      focus({ index: i, key: problem.key });
       return;
     }
-    onRender(lines.map((shot) => renderLine(shot, source(shot))));
+    return lines.map((shot) => renderLine(shot, source(shot)));
   }
 
-  const locked = busy || uploading;
-  function reveal(index: number) {
-    const row = board.current?.querySelector<HTMLElement>(
-      '[data-pos="' + index + '"]',
-    );
-    const panel = row?.querySelector("details");
-    if (panel) panel.open = true;
-    row
-      ?.querySelector<HTMLElement>('[data-key="asset"]')
-      ?.focus({ preventScroll: true });
-    row?.scrollIntoView?.({ block: "center" });
+  function submit() {
+    const payload = changes();
+    if (payload) onRender(payload);
   }
+
+  const duration = Number(starts.at(-1)!.toFixed(2));
+  if (overview && !editing)
+    return (
+      <div className="board-editor" ref={board}>
+        {overview({
+          lines: draft ?? project.plan!.lines,
+          cards,
+          edited: !!draft,
+          duration,
+          locked,
+          openEditor,
+          preview: submit,
+          changes,
+        })}
+      </div>
+    );
   return (
     <div className="board-editor" ref={board}>
-      {/* The header identifies an unedited plan by its original array. */}
-      {header?.(draft ?? project.plan!.lines, reveal)}
       <div className="board-bar">
-        <strong id="sum">
-          {lines.length} 镜{" "}
-          <span>· 约 {Number(starts.at(-1)!.toFixed(2))} 秒</span>
+        <strong id="sum" tabIndex={-1} data-board-title>
+          {overview ? "调整镜头" : lines.length + " 镜"}
+          <span>
+            {overview
+              ? " · " + (subset ? selectedCount : lines.length) + " 个"
+              : " · 约 " + duration + " 秒"}
+          </span>
         </strong>
         {undo && (
           <button
@@ -300,48 +375,82 @@ function BoardEditor({
             <RotateCcw size={16} />
           </button>
         )}
-        <button
-          className="btn primary"
-          disabled={
-            locked ||
-            (!!project.productionIssue &&
-              (!draft || project.productionIssue.code === "decision"))
-          }
-          onClick={submit}
-        >
-          <Play size={15} fill="currentColor" />
-          {uploading ? "正在读取" : "制作预览"}
-        </button>
+        {overview ? (
+          <button
+            className="btn primary"
+            disabled={locked}
+            onClick={() => setEditing(false)}
+          >
+            {uploading ? "正在读取" : "完成"}
+          </button>
+        ) : (
+          <button
+            className="btn primary"
+            disabled={
+              locked ||
+              (!!project.productionIssue &&
+                (!draft || project.productionIssue.code === "decision"))
+            }
+            onClick={submit}
+          >
+            <Play size={15} fill="currentColor" />
+            {uploading ? "正在读取" : "制作预览"}
+          </button>
+        )}
       </div>
+      {hasSelection && (
+        <div className="board-scope" role="group" aria-label="显示镜头">
+          <button aria-pressed={subset} onClick={() => filter(true)}>
+            待补画面
+          </button>
+          <button aria-pressed={!subset} onClick={() => filter(false)}>
+            全部镜头
+          </button>
+        </div>
+      )}
       <fieldset
         className="board-list"
         id="board"
         disabled={locked}
         aria-label="分镜列表"
       >
-        {lines.map((shot, index) => (
-          <ShotRow
-            key={shot.id}
-            {...{
-              project,
-              group,
-              shot,
-              headline: imageHeadline(shot, source(shot)),
-              index,
-              cards,
-              labels,
-              start: starts[index],
-              topic: topics[index] !== topics[index - 1] ? topics[index] : "",
-              count: lines.length,
-              update: (next, action) => change(index, next, action),
-              move: (by) => move(index, by),
-              duplicate: () =>
-                edit(duplicateShot(lines, original, index), "复制"),
-              inspect: (card) => setInspecting({ index, card }),
-              upload: (file, art) => supplement(index, file, art),
-            }}
-          />
-        ))}
+        {lines.map((shot, index) =>
+          subset && !selection.includes(shot.id) ? null : (
+            <ShotRow
+              key={shot.id}
+              {...{
+                project,
+                group,
+                shot,
+                filtered: subset,
+                missing:
+                  selection.includes(shot.id) &&
+                  !(
+                    shot.visual.type === "user" &&
+                    shot.visual.asset &&
+                    shot.visual.asset !== originals.get(shot.id)?.visual.asset
+                  ),
+                still: overview ? stillFor(project, shot, cards) : undefined,
+                headline: imageHeadline(shot, source(shot)),
+                index,
+                cards,
+                labels,
+                start: starts[index],
+                topic:
+                  subset || topics[index] !== topics[index - 1]
+                    ? topics[index]
+                    : "",
+                count: lines.length,
+                update: (next, action) => change(index, next, action),
+                move: (by) => move(index, by),
+                duplicate: () =>
+                  edit(duplicateShot(lines, original, index), "复制"),
+                inspect: (card) => setInspecting({ index, card }),
+                upload: (file, art) => supplement(index, file, art),
+              }}
+            />
+          ),
+        )}
       </fieldset>
       {inspecting && (
         <Inspector
@@ -426,6 +535,9 @@ type RowProps = {
   index: number;
   count: number;
   topic: string;
+  still?: string;
+  filtered: boolean;
+  missing: boolean;
   start: number;
   cards: Card[];
   labels: ReadonlyMap<string, string>;
@@ -444,6 +556,9 @@ function ShotRow({
   index,
   count,
   topic,
+  still,
+  filtered,
+  missing,
   start,
   cards,
   labels,
@@ -458,11 +573,15 @@ function ShotRow({
   const eligible = supportsGraphic(v);
   const local = project.mode === "local";
   const illustration = isIllustration(v);
-  const heading = missingIllustration(shot)
+  const unfinished = missingIllustration(shot);
+  const Fields = missing || unfinished ? "details" : "div";
+  const heading = unfinished
     ? "动画未完成"
-    : illustration
-      ? "原创插画"
-      : headings[v.type] || "画面";
+    : missing
+      ? "缺少画面"
+      : illustration
+        ? "原创插画"
+        : headings[v.type] || "画面";
   const title = v.type === "text_card";
   const imageTitle = headline !== undefined;
   const graphic =
@@ -494,10 +613,14 @@ function ShotRow({
     ? copy.find((text) => text !== topic)
     : sceneExcerpt(description);
   const direction = copy.includes(description) ? "" : description;
-  const summary = expanded ? direction : primary;
+  const summary = expanded && !unfinished && !missing ? direction : primary;
   const fallback = !expanded && asset ? labels.get(asset.id) : heading;
   const rowTitle = topic || (!summary ? fallback : "");
   const reason = explain(shot.transition_reason?.trim() || "", labels);
+  const fullDirection =
+    (unfinished || missing) && direction && direction !== summary
+      ? direction
+      : "";
   const stamp = Math.round(start * 100);
   const setVisual = (patch: Partial<Shot["visual"]>) =>
     update({ ...shot, visual: { ...v, ...patch } });
@@ -618,12 +741,31 @@ function ShotRow({
               </span>
             </button>
           )}
+          {!card && still && (
+            <img
+              className="shot-still"
+              loading="lazy"
+              src={still}
+              alt=""
+              onError={(event) => {
+                event.currentTarget.hidden = true;
+              }}
+            />
+          )}
           <span className="cut-caption">
             {rowTitle && <strong>{rowTitle}</strong>}
             {summary && summary !== rowTitle && <span>{summary}</span>}
           </span>
           <span className="cut-length">
-            {Number.isFinite(shot.est_sec) ? shot.est_sec + " 秒" : "—"}
+            {(missing || unfinished) && !expanded && rowTitle !== heading ? (
+              <span className="shot-waiting">
+                {unfinished ? "待补画" : "缺画面"}
+              </span>
+            ) : Number.isFinite(shot.est_sec) ? (
+              shot.est_sec + " 秒"
+            ) : (
+              "—"
+            )}
           </span>
           <ChevronDown aria-hidden="true" />
         </summary>
@@ -654,7 +796,11 @@ function ShotRow({
                   ))}
                 </select>
               )}
-              <Upload label="补入画面" sole={!cards.length} upload={upload} />
+              <Upload
+                label={card || still ? "更换画面" : "补入画面"}
+                sole={!cards.length}
+                upload={upload}
+              />
             </div>
             {graphic && !illustration && (
               <details className="cut-style">
@@ -764,138 +910,160 @@ function ShotRow({
               </details>
             )}
           </div>
-          <div className="cut-copy">
-            {v.type === "quote_card" ? (
-              <p className="cut-quote">{v.quote}</p>
-            ) : (
+          <Fields className="cut-fine">
+            {(missing || unfinished) && (
+              <summary>
+                调整文字和时长 <ChevronDown aria-hidden="true" />
+              </summary>
+            )}
+            <div className="cut-copy">
+              {v.type === "quote_card" ? (
+                <p className="cut-quote">{v.quote}</p>
+              ) : (
+                <label>
+                  {title ? "标题" : "字幕"}
+                  <textarea
+                    data-key={title ? "text" : "caption"}
+                    value={(title ? v.text : shot.caption) || ""}
+                    rows={1}
+                    placeholder={
+                      title
+                        ? "输入标题"
+                        : shot.narration?.trim()
+                          ? "自动跟随旁白"
+                          : "添加字幕"
+                    }
+                    onChange={(e) =>
+                      title
+                        ? setVisual({ text: e.target.value })
+                        : update({ ...shot, caption: e.target.value })
+                    }
+                  />
+                </label>
+              )}
               <label>
-                {title ? "标题" : "字幕"}
-                <textarea
-                  data-key={title ? "text" : "caption"}
-                  value={(title ? v.text : shot.caption) || ""}
-                  rows={1}
-                  placeholder={
-                    title
-                      ? "输入标题"
-                      : shot.narration?.trim()
-                        ? "自动跟随旁白"
-                        : "添加字幕"
-                  }
+                时长（秒）
+                <input
+                  type="number"
+                  min={frame}
+                  step="any"
+                  data-key="est_sec"
+                  aria-label="时长（秒）"
+                  value={Number.isFinite(shot.est_sec) ? shot.est_sec : ""}
                   onChange={(e) =>
-                    title
-                      ? setVisual({ text: e.target.value })
-                      : update({ ...shot, caption: e.target.value })
+                    update({ ...shot, est_sec: e.target.valueAsNumber })
+                  }
+                />
+              </label>
+            </div>
+            {!local && (
+              <label>
+                {project.options?.voice
+                  ? "旁白"
+                  : "旁白稿（仅在字幕留空时转为字幕）"}
+                <textarea
+                  data-key="narration"
+                  rows={shot.narration ? 2 : 1}
+                  placeholder="添加旁白"
+                  value={shot.narration || ""}
+                  onChange={(e) =>
+                    update({ ...shot, narration: e.target.value })
                   }
                 />
               </label>
             )}
-            <label>
-              时长（秒）
-              <input
-                type="number"
-                min={frame}
-                step="any"
-                data-key="est_sec"
-                aria-label="时长（秒）"
-                value={Number.isFinite(shot.est_sec) ? shot.est_sec : ""}
-                onChange={(e) =>
-                  update({ ...shot, est_sec: e.target.valueAsNumber })
-                }
-              />
-            </label>
-          </div>
-          {!local && (
-            <label>
-              {project.options?.voice
-                ? "旁白"
-                : "旁白稿（仅在字幕留空时转为字幕）"}
-              <textarea
-                data-key="narration"
-                rows={shot.narration ? 2 : 1}
-                placeholder="添加旁白"
-                value={shot.narration || ""}
-                onChange={(e) => update({ ...shot, narration: e.target.value })}
-              />
-            </label>
-          )}
 
-          <div className="cut-footer">
-            <details className="cut-advanced">
-              <summary>
-                剪辑设置 <ChevronDown aria-hidden="true" />
-              </summary>
-              <div className="cut-settings">
-                {asset?.kind === "video" && (
-                  <label>
-                    入点（秒）
-                    <input
-                      type="number"
-                      data-key="in"
-                      min={0}
-                      step="any"
-                      value={Number.isNaN(v.in) ? "" : (v.in ?? 0)}
-                      onChange={(e) =>
-                        setVisual({ in: e.target.valueAsNumber })
-                      }
-                    />
-                  </label>
-                )}
-                {asset?.kind === "image" &&
-                  select(
-                    "motion",
-                    "运镜",
-                    shot.camera?.motion || "hold",
-                    {
-                      hold: "固定",
-                      push: "推近",
-                      pull: "拉远",
-                      pan_left: "左移",
-                      pan_right: "右移",
-                    },
-                    (motion) =>
-                      update({ ...shot, camera: { ...shot.camera, motion } }),
-                  )}
-                {select(
-                  "transition",
-                  "切入",
-                  shot.transition || "cut",
-                  { cut: "直接切换", dissolve: "叠化" },
-                  (transition) => update({ ...shot, transition }),
-                )}
-                {project.plan!.music?.enabled !== false &&
-                  select(
-                    "music",
-                    "配乐",
-                    shot.sound?.music || "none",
-                    { full: "正常", soft: "轻声", out: "淡出", none: "不播放" },
-                    (music) =>
-                      update({ ...shot, sound: { ...shot.sound, music } }),
-                  )}
-              </div>
-            </details>
-            {reason && reason !== description && !copy.includes(reason) && (
-              <details className="cut-reason">
+            <div className="cut-footer">
+              <details className="cut-advanced">
                 <summary>
-                  为什么这样剪 <ChevronDown aria-hidden="true" />
+                  剪辑设置 <ChevronDown aria-hidden="true" />
                 </summary>
-                <p>{reason}</p>
+                <div className="cut-settings">
+                  {asset?.kind === "video" && (
+                    <label>
+                      入点（秒）
+                      <input
+                        type="number"
+                        data-key="in"
+                        min={0}
+                        step="any"
+                        value={Number.isNaN(v.in) ? "" : (v.in ?? 0)}
+                        onChange={(e) =>
+                          setVisual({ in: e.target.valueAsNumber })
+                        }
+                      />
+                    </label>
+                  )}
+                  {asset?.kind === "image" &&
+                    select(
+                      "motion",
+                      "运镜",
+                      shot.camera?.motion || "hold",
+                      {
+                        hold: "固定",
+                        push: "推近",
+                        pull: "拉远",
+                        pan_left: "左移",
+                        pan_right: "右移",
+                      },
+                      (motion) =>
+                        update({ ...shot, camera: { ...shot.camera, motion } }),
+                    )}
+                  {select(
+                    "transition",
+                    "切入",
+                    shot.transition || "cut",
+                    { cut: "直接切换", dissolve: "叠化" },
+                    (transition) => update({ ...shot, transition }),
+                  )}
+                  {project.plan!.music?.enabled !== false &&
+                    select(
+                      "music",
+                      "配乐",
+                      shot.sound?.music || "none",
+                      {
+                        full: "正常",
+                        soft: "轻声",
+                        out: "淡出",
+                        none: "不播放",
+                      },
+                      (music) =>
+                        update({ ...shot, sound: { ...shot.sound, music } }),
+                    )}
+                </div>
               </details>
-            )}
-            <div className="cut-arrange">
-              <time title="开始时间">
-                {timecode(stamp / 100)}.{String(stamp % 100).padStart(2, "0")}
-              </time>
-              {action("上移", <ArrowUp />, () => move(-1), index === 0)}
-              {action(
-                "下移",
-                <ArrowDown />,
-                () => move(1),
-                index === count - 1,
+              {(fullDirection ||
+                (reason &&
+                  reason !== description &&
+                  !copy.includes(reason))) && (
+                <details className="cut-reason">
+                  <summary>
+                    为什么这样剪 <ChevronDown aria-hidden="true" />
+                  </summary>
+                  {fullDirection && <p>{fullDirection}</p>}
+                  {reason &&
+                    reason !== description &&
+                    !copy.includes(reason) && <p>{reason}</p>}
+                </details>
               )}
-              {local && action("复制", <Copy />, duplicate)}
-              {action("移除", <Trash2 />, () => move(0), count === 1)}
+              <div className="cut-arrange">
+                <time title="开始时间">
+                  {timecode(stamp / 100)}.{String(stamp % 100).padStart(2, "0")}
+                </time>
+                {!filtered &&
+                  action("上移", <ArrowUp />, () => move(-1), index === 0)}
+                {!filtered &&
+                  action(
+                    "下移",
+                    <ArrowDown />,
+                    () => move(1),
+                    index === count - 1,
+                  )}
+                {local && action("复制", <Copy />, duplicate)}
+                {action("移除", <Trash2 />, () => move(0), count === 1)}
+              </div>
             </div>
-          </div>
+          </Fields>
         </div>
       </details>
     </article>

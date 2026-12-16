@@ -574,10 +574,8 @@ def plan(llm: LLM, direction: dict, brief: Brief, cards: list[AssetCard], allow_
         if art_allowed:
             from va.agent.finishing import frame_size
 
-            framing = _confirmed(brief, "creative_note", "visual", "clarifications", "must_use")
-            fixed_camera = bool(re.search(r"固定(?:镜头|机位|构图)|锁定(?:镜头|机位)|不推拉|不运镜|fixed camera", framing))
             generate = skill_options["allow_ai"] and "ai_video" not in excluded
-            illustration.paint(art_llm or llm, data, frame_size(brief, direction), fixed_camera=fixed_camera,
+            illustration.paint(art_llm or llm, data, frame_size(brief, direction), fixed_camera=illustration.fixed_camera(brief),
                                estimate_video=generate and budget is None)
             data["visual_mix"] = _mix(data["lines"])
     if story is not None:

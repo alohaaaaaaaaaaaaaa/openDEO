@@ -43,7 +43,8 @@ shots 必须逐一包含给定镜号。camera 可省，填 [取景中心x,取景
 
 
 def request(title: str, rows: list[dict], size: tuple[int, int], palette: list[str],
-            *, sequence: list[dict] | None = None, fixed_camera: bool = False) -> str:
+            *, sequence: list[dict] | None = None, fixed_camera: bool = False,
+            redraw: bool = False) -> str:
     w, h = size
     unit = min(w, h * .8) / 1000
     dx, dy = round(w / unit / 2), round(h * .4 / unit)
@@ -74,8 +75,20 @@ def request(title: str, rows: list[dict], size: tuple[int, int], palette: list[s
                  f"y={500-dy}到{500+dy}为主体区，背景还须向下延伸到{500+round(dy*1.5)}，给字幕留底。"
                  "主角占主体区一半以上，环境满版到四边。"),
         "前场配色参考": palette, "分镜": shots,
+        **({"重画": "沿用邻镜的明暗、材质和主体轮廓。每镜集中表现一次能看清的变化，保留动作起点、接触和结果。"
+                  "细节太小时直接切近，让发生变化的部位占据视线中心。固定机位时让动作在画内完成。"
+                  "合并始终一起移动的部件，装饰从简，优先用少量清晰曲线画好造型与光影。"
+                  "每镜都要给活动层写 keys，逐镜检查可见性。不要把场景改成标题、图表或发光的框。"}
+           if redraw else {}),
         **({"机位": "全程固定机位，不用 camera_end，靠主体动作表现变化。"} if fixed_camera else {}),
     }, ensure_ascii=False)
+
+
+def fixed_camera(brief) -> bool:
+    from va.agent.planner import _confirmed
+
+    framing = _confirmed(brief, "creative_note", "visual", "clarifications", "must_use")
+    return bool(re.search(r"固定(?:镜头|机位|构图)|锁定(?:镜头|机位)|不推拉|不运镜|fixed camera", framing))
 
 
 def allowed(brief) -> bool:
@@ -104,6 +117,22 @@ def design(params: dict) -> dict:
             raise ValueError("原创动画需要同一布景的 scene 编号和本镜具体的 action 动作。")
         clean[field] = value.strip()
     return clean
+
+
+def can_redraw(row: dict) -> bool:
+    """Only an unfilled slot left by a failed illustration retains a usable brief."""
+    if (not isinstance(row, dict) or not row.get("art_error")
+            or not isinstance(row.get("id"), str) or not row["id"].strip()):
+        return False
+    visual = row.get("visual")
+    if (not isinstance(visual, dict) or visual.get("type") != "user" or visual.get("asset") not in (None, "")
+            or not isinstance(visual.get("illustration"), dict)):
+        return False
+    try:
+        design(visual["illustration"])
+    except ValueError:
+        return False
+    return True
 
 
 def expand(raw: dict, ids: list[str], *, continuations: set[str] | None = None) -> dict:
@@ -318,6 +347,34 @@ def _compile(raw: dict, ids: list[str], *, continuations: set[str] | None = None
         if not lost or count > 480 or len(lost) > count * .05:
             raise
         return expand({**raw, "layers": clean}, ids, continuations=continuations), lost
+
+
+def _independent_takes(raw: dict, ids: list[str], continuations: set[str] | None) -> dict:
+    """After the last failed compile, validate disjoint runs of a shared set independently.
+
+    A cut that inherits the previous pose must stay with that take. Shared layer
+    data passes through the same strict compiler for every retained run.
+    """
+    if (continuations is None or not isinstance(raw, dict) or not isinstance(raw.get("shots"), dict)
+            or not raw["shots"].keys() <= set(ids)):
+        return {}
+    runs = []
+    for lid in ids:
+        if lid not in continuations or not runs:
+            runs.append([])
+        runs[-1].append(lid)
+    if len(runs) < 2:
+        return {}
+    kept = {}
+    for run in runs:
+        if not all(lid in raw["shots"] for lid in run):
+            continue
+        try:
+            piece = {**raw, "shots": {lid: raw["shots"][lid] for lid in run}}
+            kept.update(expand(piece, run, continuations=continuations))
+        except ValueError:
+            continue
+    return kept
 
 
 def _poses(params: dict, size: tuple[int, int]):
@@ -612,6 +669,34 @@ def _key_errors(raw: dict, ids: list[str]) -> list[str]:
     return errors
 
 
+def _repair_hint(exc: Exception, raw: dict | None, ids: list[str], *, fixed: bool) -> str:
+    """Give the artist a bounded, concrete correction for the next (last) attempt."""
+    if isinstance(exc, (json.JSONDecodeError, RecursionError)) or not isinstance(raw, dict):
+        return ("画稿无法读取。缩短单条轮廓、合并静置的细节，输出一个闭合的 JSON 对象，"
+                "依次写 bg、layers、shots。每镜保留主体动作和受力反应，核对数组括号与逗号。")
+    note = str(exc)[:400]
+    shots = raw.get("shots")
+    if isinstance(shots, dict) and shots.keys() != set(ids):
+        note += "。只画这些镜号 " + "、".join(ids)
+        if missing := [lid for lid in ids if lid not in shots]:
+            note += "。补全缺少的镜号 " + "、".join(missing)
+    if "看不到明显动作" in note or "纯色" in note:
+        note += ("。先查活动层是否被前景遮住、被 hide 隐藏或漏写在 show 中。"
+                 "逐镜给可见主体写起点、中间动作和落点，省略 keys 会沿用静止姿态。"
+                 "放大关键动作本身，不能只靠移动镜头或闪烁。")
+        if fixed:
+            note += "保持固定机位。"
+    elif "path" in note or "shape" in note or "budget" in note:
+        note += ("。图元编号从 0 开始。长轮廓拆成简短的封闭曲面，细线用 line 写颜色、线宽和坐标对，"
+                 "去掉重复的装饰线，保留主体轮廓与明暗。")
+    elif "keys" in note or "show" in note or "hide" in note:
+        layers = raw.get("layers")
+        if isinstance(layers, list):
+            names = [layer.get("id") for layer in layers[:32] if isinstance(layer, dict)]
+            note += "。只引用这些图层 " + "、".join(n[:64] for n in names if isinstance(n, str))
+    return note
+
+
 def _retake(raw: dict, correction: dict) -> dict:
     """Apply pose and pivot fixes to a known set. Validate the complete result again."""
     pivots = correction.get("pivots", {})
@@ -638,7 +723,7 @@ def _retake(raw: dict, correction: dict) -> dict:
         if "keys" in changes and isinstance(changes["keys"], dict):
             shot["keys"] = {**old.get("keys", {}), **changes["keys"]}
         if "camera_end" in changes and changes["camera_end"] is None:
-            shot.pop("camera_end")
+            shot.pop("camera_end", None)
             shot.setdefault("camera", [500, 500, 1])
         shots[lid] = shot
     return {**raw, "shots": shots}
@@ -661,7 +746,14 @@ def _draw(llm: LLM, instructions: str, ids: list[str], size: tuple[int, int], du
             raw = _read_drawing(response.text)
             if drawing is not None and isinstance(raw, dict) and raw.keys() <= {"shots", "pivots"}:
                 raw = _retake(drawing, raw)
-            takes, lost = _compile(raw, ids, continuations=continuations)
+            try:
+                takes, lost = _compile(raw, ids, continuations=continuations)
+            except ValueError:
+                if not attempt or previous or not rows:
+                    raise
+                takes, lost = _independent_takes(raw, ids, continuations), []
+                if not takes:
+                    raise
             drawing = raw
             if rows:
                 takes = art_timing.adjust(takes, rows)
@@ -687,6 +779,15 @@ def _draw(llm: LLM, instructions: str, ids: list[str], size: tuple[int, int], du
                 if reframed:
                     observations.clear()
                     page, defects = proof(takes, size, observations=observations)
+            # A bad pose in one take needn't discard a whole shared set. On the
+            # last attempt, proof and review only the good takes in cut order.
+            if attempt and not previous and defects and rows:
+                usable = {lid: take for lid, take in takes.items()
+                          if not any(note.startswith(lid + " ") for note in defects)}
+                if 0 < len(usable) < len(takes):
+                    takes = usable
+                    observations.clear()
+                    page, defects = proof(takes, size, observations=observations)
             if defects:
                 original = page
                 raise ValueError("。".join(defects))
@@ -695,18 +796,21 @@ def _draw(llm: LLM, instructions: str, ids: list[str], size: tuple[int, int], du
                 return previous
             raise
         except (ValueError, TypeError, RecursionError) as exc:
-            note = str(exc)[:400]
+            note = _repair_hint(exc, raw, ids, fixed=durations is None)
             if not attempt and drawing is None and (errors := _key_errors(raw, ids)):
                 drawing = raw
-                note = "请修正关键帧。" + "。".join(errors)[:600]
+                note = ("请修正关键帧。时间在 0 到 1 之间严格递增。六项的末项是不透明度，范围 0 到 1。"
+                        "横纵分开缩放要写完整七项。" + "。".join(errors)[:600])
         else:
+            if len(takes) < len(ids):
+                instructions += "\n校样只含以下镜号，按此顺序核对，不评价缺失镜头。" + "、".join(takes)
             check = instructions + "\n" + "\n".join(observations)
             check += "\n" + _positions(takes)
             if lost:
                 check += "\n以下细节没画出，请核对其影响 " + str(lost)
             if previous:
                 check += "\n返修前的问题 " + previous[1]
-            note, revert = _assess(llm, check, page, len(ids), original=original if previous else None)
+            note, revert = _assess(llm, check, page, len(takes), original=original if previous else None)
             if previous and revert:
                 return previous[0], note or previous[1]
             if attempt or not note:
@@ -735,61 +839,133 @@ def _draw(llm: LLM, instructions: str, ids: list[str], size: tuple[int, int], du
     raise ValueError(note)
 
 
+def _colors(params: dict) -> list[str]:
+    colors = Counter(item for layer in params["layers"] for shape in layer["shapes"]
+                     for item in shape if isinstance(item, str) and item.startswith("#"))
+    return [params["bg"], *(color for color, _ in colors.most_common(6))]
+
+
+def _reference(lines: list[dict], row: dict) -> list[str]:
+    """Prefer a finished take of the same set; send colors only, never user media."""
+    from va.sourcing import artwork
+    from va.sourcing.typography import _style
+
+    scene = row["visual"]["params"]["scene"]
+    index = next(i for i, line in enumerate(lines) if line["id"] == row["id"])
+    palette, theme = [], None
+    for i in sorted(range(len(lines)), key=lambda j: abs(j-index)):
+        visual = lines[i].get("visual") or {}
+        if not theme and visual.get("theme") in ("cinema", "paper", "studio"):
+            theme = visual["theme"]
+        if not theme and visual.get("type") == "animation" and visual.get("template") != "illustration":
+            theme = "cinema"  # Same default as the local animation renderer.
+        if visual.get("template") != "illustration":
+            continue
+        spec = visual.get("illustration")
+        same = isinstance(spec, dict) and spec.get("scene") == scene
+        if same or not palette:
+            try:
+                palette = _colors(artwork.prepare(visual.get("params")))
+            except ValueError:
+                continue
+            if same:
+                return palette
+    if palette or not theme:
+        return palette
+    style = _style(theme)
+    return ["#%02x%02x%02x" % color for color in (style.bg_top, style.bg_bottom, style.ink, style.accent, style.accent2)]
+
+
+def _unpainted(row: dict, issues: list[dict], error: str, estimate_video: bool) -> None:
+    visual = row["visual"]
+    backup = visual.get("backup_asset")
+    if backup:
+        row["visual"] = {"type": "user", "asset": backup}
+        return
+    # An alternative may enter the estimate, never trigger paid generation here.
+    fallback = next((f for f in visual.get("fallbacks", []) if f.get("type") == "ai_video"
+                     and isinstance(f.get("prompt"), str) and f["prompt"].strip()), None)
+    if estimate_video and fallback:
+        row["visual"] = {"type": "ai_video", "prompt": fallback["prompt"], "fallbacks": []}
+        row["shot_role"] = "footage"
+        return
+    row["visual"] = {"type": "user", "asset": "", "illustration": visual["params"]}
+    if visual.get("theme") in ("cinema", "paper", "studio"):
+        row["visual"]["theme"] = visual["theme"]
+    row["art_error"] = error
+    issues.append({"line": row["id"], "code": "NEEDS_FOOTAGE", "detail": "这段动画还需要重画或更换画面。"})
+
+
 def paint(llm: LLM, plan: dict, size: tuple[int, int], *, fixed_camera: bool = False,
           estimate_video: bool = False) -> None:
     """Draw once per set, after the director's last pass. Never redraw completed work."""
+    _paint(llm, plan, size, fixed_camera=fixed_camera, estimate_video=estimate_video, retry=False)
+
+
+def redraw(llm: LLM, plan: dict, size: tuple[int, int], *, fixed_camera: bool = False) -> set[str]:
+    """Retry missing artwork only. A failed retry leaves its original slot and instructions intact."""
+    from va.agent.planner import _mix
+
+    done = _paint(llm, plan, size, fixed_camera=fixed_camera, estimate_video=False, retry=True)
+    if done:
+        plan["visual_mix"] = _mix(plan["lines"])
+    return done
+
+
+def _paint(llm: LLM, plan: dict, size: tuple[int, int], *, fixed_camera: bool,
+           estimate_video: bool, retry: bool) -> set[str]:
     groups = {}
-    for line in plan["lines"]:
+    done = set()
+    lines = plan["lines"]
+    originals = {line["id"]: line for line in lines}
+    for line in lines:
+        if retry and not can_redraw(line):
+            continue
         v = line["visual"]
+        if retry:
+            # Stage a new visual so unsolved slots and all manual edits survive.
+            v = {"type": "animation", "template": "illustration", "params": design(v["illustration"]),
+                 "fallbacks": []}
+            if line["visual"].get("theme") in ("cinema", "paper", "studio"):
+                v["theme"] = line["visual"]["theme"]
+            line = {**line, "visual": v}
         if v.get("type") == "animation" and v.get("template") == "illustration" and "layers" not in v["params"]:
             groups.setdefault(v["params"]["scene"], []).append(line)
-    if not groups:
-        return
-    # Bound the number of frames and layer-key maps held in a single generation.
+    # Limit retries to the same batch and attempt budget as the original.
     batches = [rows[j:j+12] for rows in groups.values() for j in range(0, len(rows), 12)]
-    before = {b["id"]: a["id"] for a, b in zip(plan["lines"], plan["lines"][1:])}
+    before = {b["id"]: a["id"] for a, b in zip(lines, lines[1:])}
     palette = []
     for i, rows in enumerate(batches):
         activity.step("illustrate", done=i, total=len(batches))
         ids = [row["id"] for row in rows]
+        error = "ValueError"
         try:
-            prompt = request(str(plan.get("title") or ""), rows, size, palette,
-                             sequence=plan["lines"], fixed_camera=fixed_camera)
+            colors = _reference(lines, rows[0]) if retry else palette
+            prompt = request(str(plan.get("title") or ""), rows, size, colors,
+                             sequence=lines, fixed_camera=fixed_camera, redraw=retry)
             durations = None if fixed_camera else {r["id"]: r["est_sec"] for r in rows}
             takes, note = _draw(llm, prompt, ids, size, durations, rows=rows,
                                 continuations={lid for lid in ids if before.get(lid) in ids})
         except (ValueError, RuntimeError) as exc:
-            # Preserve the rest of the board, and block before paying for narration.
-            for row in rows:
-                visual = row["visual"]
-                backup = visual.get("backup_asset")
-                if backup:
-                    row["visual"] = {"type": "user", "asset": backup}
-                    continue
-                # Studio has not bought any pictures yet. A director-authored alternative
-                # goes on the board as a new primary and into the user's estimate.
-                fallback = next((f for f in visual.get("fallbacks", []) if f.get("type") == "ai_video"
-                                 and isinstance(f.get("prompt"), str) and f["prompt"].strip()), None)
-                if estimate_video and fallback:
-                    row["visual"] = {"type": "ai_video", "prompt": fallback["prompt"], "fallbacks": []}
-                    row["shot_role"] = "footage"
-                    continue
-                row["visual"] = {"type": "user", "asset": "", "illustration": visual["params"]}
-                row["art_error"] = type(exc).__name__
-                plan["issues"].append({"line": row["id"], "code": "NEEDS_FOOTAGE",
-                                       "detail": "这段动画没有画好，请重写分镜或更换画面。"})
-            activity.step("illustrate", done=i+1, total=len(batches))
-            continue
+            takes, note = {}, ""
+            error = type(exc).__name__
         for row in rows:
-            v = row["visual"]
-            v["illustration"] = v["params"]
-            v["params"] = takes[row["id"]]
-            v["illustrative"] = True
+            lid, v = row["id"], row["visual"]
+            if lid not in takes:
+                if not retry:
+                    _unpainted(row, plan.setdefault("issues", []), error, estimate_video)
+                continue
+            v.update(illustration=v["params"], params=takes[lid], illustrative=True)
+            if retry:
+                originals[lid].update(visual=v, shot_role="explain")
+                originals[lid].pop("art_error", None)
+            done.add(lid)
+        if retry and takes:
+            plan["issues"] = [issue for issue in plan.get("issues", [])
+                              if issue.get("line") not in takes or issue.get("code") not in ("NEEDS_FOOTAGE", "ART_REVIEW")]
         if note:
-            plan["issues"].append({"line": ids[0], "code": "ART_REVIEW", "detail": note})
-        if not palette:
-            base = takes[ids[0]]
-            colors = Counter(item for layer in base["layers"] for s in layer["shapes"]
-                             for item in s if isinstance(item, str) and item.startswith("#"))
-            palette = [base["bg"], *(color for color, _ in colors.most_common(6))]
+            plan.setdefault("issues", []).append({"line": next(iter(takes)), "code": "ART_REVIEW", "detail": note})
+        if not retry and not palette and takes:
+            palette = _colors(next(iter(takes.values())))
         activity.step("illustrate", done=i+1, total=len(batches))
+    return done

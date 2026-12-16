@@ -1,79 +1,177 @@
 .storyboard {
-  width: min(100%, 860px);
+  width: min(100%, 800px);
   margin: 0 auto;
 }
-.storyHeading {
-  margin: 8px 0 16px;
+.storyboard [data-board-title]:focus {
+  outline: none;
 }
-.storyHeading > h2 {
+.storyOverview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100dvh - 170px);
+  padding: 26px 0;
+}
+.storyStills {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 610px);
+  gap: clamp(5px, 1.4cqw, 10px);
+  margin-bottom: 36px;
+}
+.storyStills button {
+  flex: 0 1 200px;
+  min-width: 0;
+  border-radius: clamp(6px, 1.6cqw, 12px);
+  overflow: hidden;
+  background: var(--wash);
+  box-shadow:
+    0 8px 18px -9px #0a162f38,
+    0 1px 2px #10193210;
+  aspect-ratio: 16 / 9;
+}
+.storyStills.portrait button {
+  flex-basis: 108px;
+  aspect-ratio: 9 / 16;
+}
+.storyStills button:only-child {
+  flex-basis: 278px;
+}
+.storyStills.portrait button:only-child {
+  flex-basis: 130px;
+}
+.storyStills button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .storyStills button:hover {
+    transform: translateY(-3px);
+  }
+}
+.storyIcon.lucide {
+  width: 48px;
+  height: 48px;
+  color: #85858b;
+  stroke-width: 1.35;
+  margin-bottom: 24px;
+}
+.storyOverview > h2 {
+  font-size: clamp(23px, 4.1cqw, 30px);
+  letter-spacing: -0.025em;
+  max-width: 22em;
+  text-align: center;
+  text-wrap: balance;
+}
+.storyLength {
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 7px;
+}
+.storyNext {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 28px 0 12px;
+  gap: 18px;
+  width: min(100%, 480px);
+}
+.storyNext > p,
+.storyNext .productionNotice > [role="status"] {
+  text-align: center;
   text-wrap: pretty;
+  line-height: 1.65;
+  color: #414146;
+  font-size: 16px;
+}
+.storyNext > .btn,
+.storyNext .productionNotice > .btn,
+.storyNext .productionNotice > .row > .btn,
+.storyNext .productionNotice > .row > .quietlink:only-child {
+  border-radius: 24px;
+  padding: 10px 28px;
+  min-height: 44px;
+  min-width: 154px;
+  font-size: 16px;
+}
+.storyNext .productionNotice {
+  padding: 0;
+  flex-direction: column;
+  background: none;
+  gap: 18px;
+}
+.storyNext .productionNotice > [role="status"] {
+  flex: auto;
+}
+.storyNext .productionNotice > .row {
+  justify-content: center;
+  flex-wrap: wrap-reverse;
+  gap: 12px;
+}
+.storyNext .productionNotice > .row > .quietlink:only-child {
+  background: var(--accent);
+  color: white;
 }
 .storyTools {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 0 clamp(12px, 3cqw, 24px);
-  margin-top: 6px;
-}
-.storyTools:empty {
-  display: none;
-}
-.storyTools button,
-.storyGaps button,
-.storyGaps span:last-child {
-  display: inline-flex;
+  justify-content: center;
   align-items: center;
-  gap: 5px;
+  gap: clamp(2px, 1.2cqw, 10px);
 }
 .storyTools button {
-  min-height: 36px;
-  color: #5a5a60;
-  font-size: 13px;
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px;
+  color: #5c5c62;
+  border-radius: 10px;
+  font-size: 14px;
 }
-.storyTools button:hover:not(:disabled) {
+.storyTools button:hover,
+.storyMenu > div > button:hover {
   color: var(--accent);
+  background: #00000008;
 }
-.storyTools svg.lucide,
-.storyGaps svg.lucide {
+.storyTools svg.lucide {
   width: 16px;
   height: 16px;
 }
-.storyGaps {
-  margin-top: 12px;
-  padding: 2px 16px;
-  background: #fff3e4;
-  color: #87460c;
-  border-radius: 14px;
+.storyTools button:has(svg:only-child) svg.lucide-ellipsis {
+  width: 20px;
+  height: 20px;
 }
-.storyGaps button,
-.storyGaps summary {
+.storyMenu.sheet {
+  width: min(355px, 94vw);
+}
+.storyMenu > div > button {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
   width: 100%;
-  min-height: 45px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  font-size: 14px;
-  text-align: left;
+  padding: 14px 8px;
+  border-radius: 10px;
 }
-.storyGaps summary::-webkit-details-marker {
-  display: none;
+.storyMenu svg.lucide:last-child:not(:first-child) {
+  margin-left: auto;
+  color: var(--muted);
+  width: 16px;
 }
-.storyGaps[open] summary svg {
-  transform: rotate(90deg);
+.storyRedraw.sheet {
+  width: min(440px, 94vw);
 }
-.storyGaps summary + button,
-.storyGaps button + button {
-  border-top: 1px solid #87460c1a;
+.storyRedraw .stack {
+  line-height: 1.7;
 }
-.storyGaps span:last-child {
-  font-size: 13px;
-  font-weight: 530;
-  gap: 2px;
-}
-.storyGaps button:hover span:last-child {
-  text-decoration: underline;
+.storyRedraw .stack .row {
+  justify-content: flex-end;
+  margin-top: 6px;
 }
 .storySheet.sheet h2 {
   font-size: 21px;
@@ -96,13 +194,13 @@
   line-height: 1.75;
   white-space: pre-line;
 }
-.screenplay > section,
+.screenplay > details,
 .storyNotes > details,
 .storyNotes > div + div {
   padding-top: 15px;
   border-top: 1px solid var(--line);
 }
-.screenplay section p,
+.screenplay p,
 .storyNotes details p {
   margin-top: 7px;
 }
@@ -116,12 +214,65 @@
   display: block;
   margin-top: 2px;
 }
-.storyPromise {
-  color: var(--muted);
+
+.screenplay details {
   font-size: 14px;
 }
-@container (max-width: 350px) {
-  .storyTools svg.lucide {
-    display: none;
+.screenplay details summary {
+  font-weight: 560;
+}
+@container (max-width:420px) {
+  .storyStills {
+    margin-bottom: 28px;
   }
+  .storyNext > p {
+    font-size: 15px;
+  }
+  .storyTools button {
+    padding: 0 7px;
+    gap: 5px;
+  }
+}
+@media (max-height: 600px) {
+  .storyOverview {
+    padding-block: 4px;
+  }
+  .storyStills {
+    max-width: 430px;
+    margin-bottom: 18px;
+  }
+  .storyStills.portrait button {
+    flex-basis: 70px;
+  }
+  .storyNext {
+    margin-top: 18px;
+    gap: 12px;
+  }
+}
+
+.storyViewer.sheet {
+  width: min(544px, 94vw);
+}
+.storyFrame img {
+  display: block;
+  width: 100%;
+  max-height: 54dvh;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.storyFrame p {
+  padding-top: 16px;
+  text-wrap: pretty;
+}
+.storyFrame > .row {
+  margin-top: 16px;
+}
+.storyFrame .icon {
+  background: var(--wash);
+}
+.storyFrame .quietlink {
+  margin-left: auto;
+}
+.storyFrame:focus {
+  outline: none;
 }

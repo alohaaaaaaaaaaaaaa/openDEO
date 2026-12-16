@@ -6,8 +6,9 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from va.agent import illustration
 from va.agent.finishing import requires_source_audio
-from va.agent.planner import requires_footage
+from va.agent.planner import requires_footage, story_question
 from va.agent.production import production_issue, silent_preview
 from va.answers import brief_for_edit, chosen_direction, direction_seconds, resolve_direction
 from va.core.brief import Brief, BriefField, patch_brief
@@ -15,6 +16,16 @@ from va.skills import generation_exclusions
 from va.sourcing.execute import AIBudget
 
 _FIELDS = ("visual", "music", "voiceover", "duration_s")
+
+
+def redrawable_shots(run: Path, plan: dict) -> list[str]:
+    """Use the saved drawing directions, never a client-supplied prompt."""
+    if story_question(plan) or not (run / "brief.json").is_file():
+        return []
+    keys = [line["id"] for line in plan["lines"] if illustration.can_redraw(line)]
+    if not keys or not illustration.allowed(brief_for_edit(run)):
+        return []
+    return keys
 
 
 def _offer(run, brief, cards, budget):
