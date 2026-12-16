@@ -126,6 +126,7 @@ def copy_studio(res):
         target = res / "packages/va" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file(package, name), target)
+    shutil.copyfile(file(ROOT, "LICENSE"), res / "LICENSE.txt")
     shutil.copyfile(file(NATIVE, "previous-library.txt"), res / "previous-library.txt")
 
 
