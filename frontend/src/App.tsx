@@ -64,6 +64,13 @@ export function App() {
         .catch((e) => fail(e.message)),
     [],
   );
+  const navigate = useCallback(() => {
+    setRoute(location.hash.slice(1));
+    show("");
+    files(undefined);
+    window.scrollTo(0, 0);
+    reload();
+  }, [reload]);
   function init() {
     fail("");
     reload();
@@ -73,14 +80,6 @@ export function App() {
   }
   useEffect(() => {
     init();
-    function navigate() {
-      setRoute(location.hash.slice(1));
-      show("");
-      files(undefined);
-
-      window.scrollTo(0, 0);
-      reload();
-    }
     function drop(e: DragEvent) {
       if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
     }
@@ -92,7 +91,7 @@ export function App() {
       window.removeEventListener("dragover", drop);
       window.removeEventListener("drop", drop);
     };
-  }, [reload]);
+  }, [navigate]);
   useEffect(() => {
     if (notice) {
       const id = setTimeout(() => notify(""), 5500);
@@ -103,6 +102,12 @@ export function App() {
     gallery = route === "showcase",
     list = route === "projects",
     newProject = route === "new";
+  const filmOrigin: unknown = newProject && history.state?.fromFilm;
+  const fromFilm = filmOrigin === "home" || filmOrigin === "showcase";
+  function startFromFilm() {
+    history.pushState({ fromFilm: gallery ? "showcase" : "home" }, "", "#new");
+    navigate();
+  }
   useEffect(() => {
     if (!editing && library?.projects.some((p) => p.busy)) {
       const id = setTimeout(reload, 2200);
@@ -197,7 +202,10 @@ export function App() {
               key={newProject ? "new" : "home"}
               newProject={newProject}
               editingIdea={route === "idea"}
-              draft={newProject ? newDraft : homeDraft}
+              // Film viewers start in a fresh local draft, leaving both saved drafts intact.
+              draft={fromFilm ? undefined : newProject ? newDraft : homeDraft}
+              returnTo={fromFilm ? filmOrigin : "projects"}
+              startFromFilm={startFromFilm}
               gallery={gallery}
               examples={library.examples}
               settings={settings}

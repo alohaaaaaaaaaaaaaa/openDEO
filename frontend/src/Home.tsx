@@ -41,25 +41,22 @@ const films = [
     id: "book",
     title: "小书房这一周",
     duration: "0:15",
-    genre: "生活观察",
-    line: "排队的人变多了，窗口打开以后呢？",
-    idea: "从一个日常小变化讲起，让真实的数字和现场细节相互印证。最后留一个让人想知道后续的问题。",
+    line: "一周借出 120 本书，猜猜周日借走了几本？",
+    note: "一周借出 120 本书，猜猜周日借走了几本？三本书排成一张图，答案就藏在书脊上。",
   },
   {
     id: "bakery",
     title: "街角的灯",
     duration: "0:21",
-    genre: "品牌故事",
     line: "天还没亮，街角的面包店先亮起了灯。",
-    idea: "跟着一家小店开门前的工作，拍一支温暖的短片。用动作和声音带观众靠近，最后才看清店里做出的东西。",
+    note: "开头和结尾是同一扇亮着灯的窗。中间留了五秒，看面包在烤箱里慢慢鼓起来。",
   },
   {
     id: "lamp",
     title: "折光之间",
     duration: "0:15",
-    genre: "产品故事",
     line: "靠近一盏纸灯，看折痕怎样塑造光。",
-    idea: "给我的产品做一支短片，先从材质和细节引起好奇，最后才看到全貌。让观众在使用场景里感受它的特别。",
+    note: "灯亮起来，纸上的折痕一明一暗。灯罩再多一层纸，桌面上同一个位置会暗多少？",
   },
 ];
 export function Home({
@@ -67,6 +64,8 @@ export function Home({
   newProject = false,
   editingIdea,
   draft,
+  returnTo = "projects",
+  startFromFilm,
   examples,
   settings,
   notify,
@@ -76,6 +75,8 @@ export function Home({
   newProject?: boolean;
   editingIdea?: boolean;
   draft?: ReturnType<typeof useDraft>;
+  returnTo?: "projects" | "home" | "showcase";
+  startFromFilm: () => void;
   examples: string[];
   settings: Settings;
   notify: Notify;
@@ -127,11 +128,15 @@ export function Home({
     )
       return;
     setDraft(emptyDraft);
-    location.replace("#projects");
+    location.replace("#" + returnTo);
   }
   async function start() {
     if (working || !available) return;
     const origin = location.hash;
+    // The library and a film can both open #new with different drafts.
+    const composer = input.current;
+    const stillHere = () =>
+      location.hash === origin && input.current === composer;
     progress("正在创建项目");
     const title =
       name.trim() ||
@@ -160,8 +165,7 @@ export function Home({
         remember("brief:" + id, null);
       }
       if (errors.length) remember("errors:" + id, errors);
-      if (location.hash !== origin)
-        notify("项目已创建，可在「我的项目」中查看。");
+      if (!stillHere()) notify("项目已创建，可在「我的项目」中查看。");
     } catch (err) {
       notify((err as Error).message);
     } finally {
@@ -169,7 +173,7 @@ export function Home({
         setDraft(emptyDraft);
         if (!newProject) remember("idea", null);
         // Finishing an upload must not override navigation away from the editor.
-        if (location.hash === origin) location.replace("#" + id);
+        if (stillHere()) location.replace("#" + id);
       } else progress("");
     }
   }
@@ -370,20 +374,10 @@ export function Home({
             ) : (
               <img src={"/assets/" + film.id + ".webp"} alt="" />
             )}
-            <p className="muted">{film.line}</p>
-            <p>{film.idea}</p>
-            <button
-              className="btn primary"
-              disabled={!!working}
-              onClick={() => {
-                create(true);
-                write(text ? text + "\n" + film.idea : film.idea);
-                select(undefined);
-                requestAnimationFrame(() => input.current?.focus());
-              }}
-            >
+            <p>{film.note}</p>
+            <button className="btn primary" onClick={startFromFilm}>
               <SquarePen />
-              用这个想法开始
+              我也有想法开始
             </button>
           </div>
         </Modal>
