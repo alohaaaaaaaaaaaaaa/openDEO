@@ -4,7 +4,7 @@
 
 openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个喜欢的方向，AI 帮你写剧本、挑镜头、配旁白和音乐。看预览时，想改哪儿就停在哪儿，直接告诉剪辑师。
 
-[看样片](#短片放映) · [怎么剪](#从五份素材到一支短片) · [快速开始](#快速开始) · [费用与隐私](#费用与隐私)
+[**下载桌面版**](https://github.com/alohaaaaaaaaaaaaaa/openDEO/releases/latest) · [看样片](#短片放映) · [怎么剪](#从五份素材到一支短片) · [费用与隐私](#费用与隐私)
 
 ![在《街角的灯》第 10 秒暂停，打开剪辑师，附上播放时间，输入“这儿多留一秒，等面包鼓起来再切。”](assets/readme/review.webp)
 
@@ -79,52 +79,9 @@ openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个�
 
 ## 快速开始
 
-准备好 **Python 3.12+**、**Node.js 22.12+ 或 24 LTS**、**npm** 和 **FFmpeg**。请确保终端能找到 `ffmpeg` 和 `ffprobe`，制作中文视频时还需要中文字体。
-
-```sh
-git clone https://github.com/alohaaaaaaaaaaaaaa/openDEO.git
-cd openDEO
-```
-
-**macOS** 用户可以在访达里打开项目文件夹，双击 [openDEO.command](openDEO.command)。首次运行会联网安装项目依赖、构建工作台，并自动选择端口，在浏览器中打开工作台。
-
-<details>
-<summary><strong>Windows</strong> · 在 PowerShell 中启动</summary>
-
-在项目根目录运行以下命令。这里以 Python 3.12 为例。
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-npm --prefix frontend ci
-npm --prefix frontend run build
-.\.venv\Scripts\opendeo.exe studio
-```
-
-以后只需在项目根目录运行 `.\.venv\Scripts\opendeo.exe studio`。
-
-</details>
-
-<details>
-<summary><strong>Linux 和 macOS</strong> · 在终端中启动</summary>
-
-```sh
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -e .
-npm --prefix frontend ci
-npm --prefix frontend run build
-.venv/bin/opendeo studio
-```
-
-以后只需在项目根目录运行 `.venv/bin/opendeo studio`。
-
-</details>
-
-命令行默认打开 [127.0.0.1:8765](http://127.0.0.1:8765/)。端口被占用时，在启动命令末尾加 `--port 0`。关闭工作台可以在终端按 `Ctrl+C`。
-
-### 连接 MiniMax
-
-在首页右上角打开「设置」，粘贴 MiniMax 密钥，点「保存设置」。默认配置用这一把密钥完成策划、配音和画面生成。还没有密钥，可以点「如何获取」。
+1. [下载桌面版](https://github.com/alohaaaaaaaaaaaaaa/openDEO/releases/latest)，选择 Mac（Apple 芯片）或 Windows（64 位）。
+2. 完整解压，双击 `openDEO.app` 或 `openDEO.exe`。也可以双击「打开网页版」。
+3. 打开右上角的「设置」，填入 MiniMax 密钥并保存。没有密钥可以点「如何获取」。
 
 <p align="center">
   <img src="assets/readme/settings.webp" alt="设置中只需填写 MiniMax 密钥，右侧可查看如何获取" width="580">
@@ -162,7 +119,16 @@ npm --prefix frontend run build
 
 **密钥保存在哪里？** macOS 使用系统钥匙串，Windows 使用当前用户的系统加密保护。系统无法安全保存时，可以选「临时使用」。
 
-**文件存在哪儿？** 从仓库根目录启动时，项目默认保存在 `out/studio/`。在启动命令末尾加 `--root "项目库路径"` 可以换位置。完整工程 ZIP 包含时间线和用到的素材，分享前请核对内容和授权。
+**文件存在哪儿？** 项目保存在本机。完整工程 ZIP 包含时间线和用到的素材，分享前请核对内容和授权。
+
+<details>
+<summary>查看默认项目位置</summary>
+
+- Mac 桌面版　`~/Library/Application Support/openDEO/projects`
+- Windows 桌面版　`%LOCALAPPDATA%\openDEO\projects`
+- 从源码启动　项目根目录下的 `out/studio/`
+
+</details>
 
 ## 开发指南
 
@@ -173,9 +139,50 @@ npm --prefix frontend run build
 | 镜头节奏、动效、图像和声音 | [创作技能](packages/va/skills/) · [素材与动画](packages/va/sourcing/) |
 | 成片渲染和导出 | [音视频处理](packages/va/media/) · [质量检查](packages/va/qc/) · [交付包](packages/va/delivery.py) |
 
-修改前端后，在根目录运行 `npm --prefix frontend run build`。也可以使用 [Makefile](Makefile) 中的 `make frontend` 和 `make studio`。命令行模型配置见 [config.example.env](config.example.env)。
+<details>
+<summary>从源码运行 · macOS、Windows 和 Linux</summary>
 
-[桌面端](desktop/) 包含 macOS 和 Windows 的构建工具。运行 `python desktop/build.py --help` 查看构建环境和所需依赖。
+准备 Python 3.12+、Node.js 22.12+ 或 24 LTS、npm 和 FFmpeg。确保终端能运行 `ffmpeg`、`ffprobe`，制作中文视频还需中文字体。
+
+```sh
+git clone https://github.com/alohaaaaaaaaaaaaaa/openDEO.git
+cd openDEO
+```
+
+**macOS** 可直接双击 [openDEO.command](openDEO.command)，首次运行会联网安装依赖、构建工作台并打开浏览器。
+
+**Windows · PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
+npm --prefix frontend ci
+npm --prefix frontend run build
+.\.venv\Scripts\opendeo.exe studio
+```
+
+**Linux 和 macOS · 终端**
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e .
+npm --prefix frontend ci
+npm --prefix frontend run build
+.venv/bin/opendeo studio
+```
+
+以后只需运行对应的最后一行。默认地址为 [127.0.0.1:8765](http://127.0.0.1:8765/)，端口被占用可加 `--port 0`，更换项目库可加 `--root "项目库路径"`。按 `Ctrl+C` 退出。
+
+</details>
+
+<details>
+<summary>构建前端和桌面版</summary>
+
+修改前端后运行 `npm --prefix frontend run build`。命令行模型配置见 [config.example.env](config.example.env)。
+
+[桌面端](desktop/) 包含 macOS 和 Windows 的构建工具。运行 `python desktop/build.py --help` 查看构建要求。
+
+</details>
 
 ## 作者与许可
 
