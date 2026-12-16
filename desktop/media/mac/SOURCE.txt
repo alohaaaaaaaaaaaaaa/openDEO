@@ -1,0 +1,40 @@
+FFmpeg 9.1 and ffprobe 9.1 for macOS arm64
+Copyright (c) 2000–2026 the FFmpeg developers. https://ffmpeg.org/
+x264 (stable r3222), Copyright (c) 2003–2025 the x264 project.
+https://www.videolan.org/developers/x264.html
+
+MP3 encoding uses LAME 4.1, https://lame.sourceforge.io/ (LGPL).
+See LAME-LICENSE.txt and LAME-COPYING.txt.
+
+These separate command-line programs are built under GNU GPL version 3
+or later, without warranty. See LICENSE.txt and FFmpeg-LICENSE.md.
+The x264 sources are GPL version 2 or later. See x264-COPYING.txt.
+No nonfree build option was used. No upstream source was modified.
+x264 uses the 8-bit profile. Input media must be local files or pipes.
+Apple system libraries and a macOS arm64 host are required.
+openDEO invokes the separate tools as subprocesses.
+
+Sources and SHA-256
+FFmpeg
+https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+x264
+https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz
+cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9
+LAME
+https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz
+9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11
+pkgconf (build tool only)
+https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.xz
+d0cd841bc8e55b9da888106c00dc256d05b7d1d8e5a46f4be4eb4c5125bd2dc4
+
+Build on Apple Silicon with Xcode Command Line Tools (Clang 21).
+Download each archive into a fresh writable directory without spaces.
+Use shasum -a 256 on each file and verify the values above before use.
+Extract all four archives with tar -xf into that same directory.
+Copy build-ffmpeg.sh there and run sh build-ffmpeg.sh.
+The resulting executables are ffmpeg-9.1/ffmpeg and ffmpeg-9.1/ffprobe.
+Build paths and signatures can differ across systems. Verify using
+ffmpeg -version, ffmpeg -L and ffprobe -version.
+
+The packaged binaries can be verified with shasum -a 256 -c SHA256SUMS.

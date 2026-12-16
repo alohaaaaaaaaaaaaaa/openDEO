@@ -1,0 +1,18 @@
+# Production FFmpeg image: Debian's ffmpeg build includes libass/freetype,
+# which the local Homebrew build does not. Build fails loudly if either
+# filter is missing.
+FROM debian:bookworm-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ffmpeg \
+      fonts-noto-cjk \
+      fontconfig \
+      ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN ffmpeg -hide_banner -filters | grep -Eq '(^| )subtitles( |$)' \
+ && ffmpeg -hide_banner -filters | grep -Eq '(^| )drawtext( |$)' \
+ && echo "ffmpeg: subtitles + drawtext OK"
+
+ENTRYPOINT ["ffmpeg"]

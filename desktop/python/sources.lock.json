@@ -1,0 +1,106 @@
+{
+  "cpython-3.12.16+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz": {
+    "url": "https://releases.astral.sh/github/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65",
+    "dest": [
+      "mac"
+    ]
+  },
+  "cpython-3.12.16+20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz": {
+    "url": "https://releases.astral.sh/github/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "sha256": "952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97",
+    "dest": [
+      "win"
+    ]
+  },
+  "annotated_types-0.8.0-py3-none-any.whl": {
+    "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+    "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+    "dest": [
+      "mac",
+      "win"
+    ]
+  },
+  "numpy-2.5.5-cp312-cp312-macosx_11_0_arm64.whl": {
+    "url": "https://files.pythonhosted.org/packages/5c/f4/06db317e93dd6d618786004c1761214b113832bb77294c8513776956702a/numpy-2.5.5-cp312-cp312-macosx_11_0_arm64.whl",
+    "sha256": "b96e9ee49ccbdb5676359f852a4497f7a9c5df6c377d8877f5330d6fd3ff42e4",
+    "dest": [
+      "mac"
+    ]
+  },
+  "numpy-2.5.5-cp312-cp312-win_amd64.whl": {
+    "url": "https://files.pythonhosted.org/packages/d1/71/b1ce51834c21020d189332979d38ba7350eb6cd7ca8c8ec424a663b0ca6f/numpy-2.5.5-cp312-cp312-win_amd64.whl",
+    "sha256": "919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30",
+    "dest": [
+      "win"
+    ]
+  },
+  "pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl": {
+    "url": "https://files.pythonhosted.org/packages/39/4b/f2ed53d83aa44ac19599ac0a54897f867fafb95f406980d1e24083f8cbe3/pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl",
+    "sha256": "fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52",
+    "dest": [
+      "mac"
+    ]
+  },
+  "pillow-13.0.0-cp312-cp312-win_amd64.whl": {
+    "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
+    "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
+    "dest": [
+      "win"
+    ]
+  },
+  "pydantic-2.14.4-py3-none-any.whl": {
+    "url": "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl",
+    "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
+    "dest": [
+      "mac",
+      "win"
+    ]
+  },
+  "pydantic_core-2.50.5-cp312-cp312-macosx_11_0_arm64.whl": {
+    "url": "https://files.pythonhosted.org/packages/9f/6f/4e172894c2a4ca3bacd6c5f823ea5576df25eafe7593ffeb3576895b92aa/pydantic_core-2.50.5-cp312-cp312-macosx_11_0_arm64.whl",
+    "sha256": "a9bcf23628860d5a90cacdc188ee3b7d0547a38eb985214f03e7002a6ca0e558",
+    "dest": [
+      "mac"
+    ]
+  },
+  "pydantic_core-2.50.5-cp312-cp312-win_amd64.whl": {
+    "url": "https://files.pythonhosted.org/packages/65/9d/666343e8bf3c1540f82e3a7bd1d3a844746e6827889c9b0a68561795e933/pydantic_core-2.50.5-cp312-cp312-win_amd64.whl",
+    "sha256": "baa107902f8e38011a5f79836d905eb6bfaac1d4b0bd09fc86509b711d0b09c8",
+    "dest": [
+      "win"
+    ]
+  },
+  "pypdf-7.3.1-py3-none-any.whl": {
+    "url": "https://files.pythonhosted.org/packages/0c/27/855f823c6d03844599493065fe6128070150f623bd009eb1cb6c5aa9f7b3/pypdf-7.3.1-py3-none-any.whl",
+    "sha256": "2068a8b29c28e498eb1c1fe531c53ef8f9be323252cb42fb9b3d1d3190ea91c3",
+    "dest": [
+      "mac",
+      "win"
+    ]
+  },
+  "typing_extensions-4.16.0-py3-none-any.whl": {
+    "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+    "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+    "dest": [
+      "mac",
+      "win"
+    ]
+  },
+  "typing_inspection-0.4.5-py3-none-any.whl": {
+    "url": "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl",
+    "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+    "dest": [
+      "mac",
+      "win"
+    ]
+  },
+  "license-meta.tar.gz": {
+    "url": "https://codeload.github.com/astral-sh/python-build-standalone/tar.gz/refs/tags/20261201",
+    "sha256": "6be6717856317e89d755eef0dfdf8ad9c0b48e61517906def3ad18134a8f440d",
+    "dest": [
+      "mac",
+      "win"
+    ]
+  }
+}

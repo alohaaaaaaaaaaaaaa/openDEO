@@ -1,0 +1,127 @@
+.storyboard {
+  width: min(100%, 860px);
+  margin: 0 auto;
+}
+.storyHeading {
+  margin: 8px 0 16px;
+}
+.storyHeading > h2 {
+  text-wrap: pretty;
+}
+.storyTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 clamp(12px, 3cqw, 24px);
+  margin-top: 6px;
+}
+.storyTools:empty {
+  display: none;
+}
+.storyTools button,
+.storyGaps button,
+.storyGaps span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.storyTools button {
+  min-height: 36px;
+  color: #5a5a60;
+  font-size: 13px;
+  border-radius: 6px;
+}
+.storyTools button:hover:not(:disabled) {
+  color: var(--accent);
+}
+.storyTools svg.lucide,
+.storyGaps svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.storyGaps {
+  margin-top: 12px;
+  padding: 2px 16px;
+  background: #fff3e4;
+  color: #87460c;
+  border-radius: 14px;
+}
+.storyGaps button,
+.storyGaps summary {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 45px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 14px;
+  text-align: left;
+}
+.storyGaps summary::-webkit-details-marker {
+  display: none;
+}
+.storyGaps[open] summary svg {
+  transform: rotate(90deg);
+}
+.storyGaps summary + button,
+.storyGaps button + button {
+  border-top: 1px solid #87460c1a;
+}
+.storyGaps span:last-child {
+  font-size: 13px;
+  font-weight: 530;
+  gap: 2px;
+}
+.storyGaps button:hover span:last-child {
+  text-decoration: underline;
+}
+.storySheet.sheet h2 {
+  font-size: 21px;
+}
+.storySheet .btn {
+  align-self: flex-end;
+}
+.storySheet textarea {
+  min-height: 130px;
+  line-height: 1.7;
+  font-size: 15px;
+}
+.sheet.screenplaySheet {
+  width: min(640px, 94vw);
+}
+.screenplay,
+.storyNotes {
+  display: grid;
+  gap: 15px;
+  line-height: 1.75;
+  white-space: pre-line;
+}
+.screenplay > section,
+.storyNotes > details,
+.storyNotes > div + div {
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.screenplay section p,
+.storyNotes details p {
+  margin-top: 7px;
+}
+.storyNotes {
+  font-size: 14px;
+}
+.storyNotes summary {
+  font-weight: 540;
+}
+.storyNotes small {
+  display: block;
+  margin-top: 2px;
+}
+.storyPromise {
+  color: var(--muted);
+  font-size: 14px;
+}
+@container (max-width: 350px) {
+  .storyTools svg.lucide {
+    display: none;
+  }
+}

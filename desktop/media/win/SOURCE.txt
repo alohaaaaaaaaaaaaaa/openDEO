@@ -1,0 +1,22 @@
+FFmpeg 9.1 and ffprobe 9.1 for Windows x86-64
+Copyright (c) 2000–2026 the FFmpeg developers. https://ffmpeg.org/
+Gyan Doshi, 9.1-essentials_build-www.gyan.dev (GPL v3)
+Upstream static build, unmodified. These tools are invoked as separate
+command-line programs. No warranty. See LICENSE.txt and README-Gyan.txt
+for the license, source revision, features and build configuration.
+
+Provider listed at https://ffmpeg.org/download.html#build-windows
+https://www.gyan.dev/ffmpeg/builds/
+FFmpeg source revision
+https://github.com/FFmpeg/FFmpeg/commit/74e4393595
+
+Reproduction
+1. Download the original archive and checksum from the provider.
+https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
+https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip.sha256
+2. Check the archive digest with Get-FileHash -Algorithm SHA256.
+b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+3. Extract bin/ffmpeg.exe, bin/ffprobe.exe, LICENSE and README.txt.
+The last two files are named LICENSE.txt and README-Gyan.txt here.
+4. Check both binaries against SHA256SUMS with Get-FileHash.
+Run ffmpeg.exe -version, ffprobe.exe -version and ffmpeg.exe -L.

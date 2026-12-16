@@ -1,0 +1,172 @@
+.opset:has(.voice-picker) {
+  /* Keep the search field in place as the list shrinks below seven rows. */
+  --voice-row-height: 47px;
+  --voice-list-height: calc(7 * var(--voice-row-height));
+  --voice-panel-height: calc(var(--voice-list-height) + 191px);
+  margin-top: max(17px, (100dvh - var(--voice-panel-height)) / 2);
+}
+.voice-picker {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.voice-search {
+  display: flex;
+  align-items: center;
+  background: var(--op-soft);
+  border-radius: 11px;
+  position: relative;
+}
+.voice-search > svg.lucide {
+  position: absolute;
+  left: 12px;
+  width: 17px;
+  height: 17px;
+  pointer-events: none;
+  color: var(--muted);
+}
+.opset .voice-search input[type="search"],
+.opset .voice-filter select {
+  height: 39px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 10px;
+}
+.opset .voice-search input[type="search"] {
+  padding: 0 11px 0 36px;
+}
+.opset .voice-search input::placeholder {
+  color: var(--muted);
+}
+.voice-filter {
+  flex-shrink: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.voice-filter::before {
+  content: "";
+  position: absolute;
+  width: 1px;
+  height: 18px;
+  background: #d9d9dd;
+}
+.opset .voice-filter select {
+  cursor: pointer;
+  appearance: none;
+  padding: 0 32px 0 14px;
+  color: #505056;
+  width: auto;
+}
+.voice-filter svg.lucide {
+  position: absolute;
+  right: 11px;
+  width: 15px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.opset .voice-list {
+  max-height: clamp(141px, calc(100dvh - 225px), var(--voice-list-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.voice-row {
+  display: flex;
+  position: relative;
+}
+.voice-row + .voice-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 16px;
+  height: 1px;
+  background: var(--op-separator);
+}
+.voice-choice {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--voice-row-height);
+  padding: 4px 16px;
+  font-weight: 430;
+}
+.voice-choice input {
+  position: absolute;
+  opacity: 0;
+}
+.voice-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.voice-choice small {
+  font-weight: 400;
+}
+.voice-choice .lucide-check {
+  color: var(--accent);
+  margin-left: auto;
+  stroke-width: 2.5;
+}
+.voice-play {
+  width: 50px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: #76767c;
+}
+.voice-play svg.lucide {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.6;
+}
+.voice-play svg :is(path, rect) {
+  fill: currentColor;
+}
+.voice-play:has(.lucide-circle-stop) {
+  color: var(--accent);
+}
+.voice-picker p[role="alert"] {
+  color: #ae2c40;
+}
+.voice-empty {
+  display: grid;
+  place-items: center;
+  min-height: calc(2 * var(--voice-row-height));
+}
+.opset .opset-content:has(.voice-picker) {
+  padding-bottom: 12px;
+}
+.opset .opset-actions:has(.voice-current) {
+  padding-bottom: 16px;
+  min-height: 56px;
+}
+.voice-current {
+  margin-right: auto;
+}
+.voice-current span {
+  margin-left: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .voice-row:has(.voice-choice:hover) {
+    background: #ebebef;
+  }
+  .voice-play:hover {
+    color: var(--accent);
+  }
+}
+@media (max-width: 520px) {
+  .opset .voice-search input[type="search"],
+  .opset .voice-filter select {
+    height: 44px;
+    font-size: 16px;
+  }
+}
+@media (forced-colors: active) {
+  .voice-choice input {
+    position: static;
+    opacity: 1;
+  }
+}
