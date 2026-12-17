@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CheckCircle2,
   CircleAlert,
+  Folder,
   LoaderCircle,
   X,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import {
   type SettingsPage,
 } from "./SettingsFields";
 import { VoiceChoices } from "./VoiceChoices";
+import { ProjectStorage } from "./ProjectStorage";
 import { voiceLabel } from "./voices";
 import "./settings.css";
 
@@ -25,6 +27,7 @@ type Props = {
   settings: Settings;
   projectUses?: string;
   onSave: (next: Settings) => void;
+  onStorageChange?: () => void;
   close: () => void;
 };
 type Action = "save" | "test" | "clear";
@@ -43,6 +46,7 @@ export function SettingsPanel({
   settings,
   projectUses = "",
   onSave,
+  onStorageChange,
   close,
 }: Props) {
   const dialog = useDialog();
@@ -51,6 +55,7 @@ export function SettingsPanel({
   const [page, setPage] = useState<SettingsPage>("home");
   const [busy, setBusy] = useState<Action | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [savingStorage, setSavingStorage] = useState(false);
   const [confirmation, ask] = useState<"clear" | "test" | null>(null);
   const [draft, setDraft] = useState(settings);
   const [mediaKey, setMediaKey] = useState("");
@@ -59,11 +64,12 @@ export function SettingsPanel({
   const [visual, setVisual] = useState<boolean>();
   const focusTarget = useRef("");
   const home = page === "home";
-  const parent = page === "advanced" ? "home" : "advanced";
+  const parent =
+    page === "advanced" || page === "storage" ? "home" : "advanced";
   const temporary = settings.source === "session";
   const canClear =
     settings.source === "saved" || temporary || !!settings.warning;
-  const changing = busy === "save" || busy === "clear";
+  const changing = busy === "save" || busy === "clear" || savingStorage;
 
   // Connecting just the media service must preserve an existing planner.
   const addMedia =
@@ -174,15 +180,15 @@ export function SettingsPanel({
     )
       return compatible
         ? "正在使用其他平台策划。填入密钥并保存可改用 MiniMax。"
-        : "保存后将改用 MiniMax 编剧、配音和生成画面。";
+        : "保存后将改用 MiniMax 编剧、配音和生成画面，由 MiniMax 按用量计费。";
     if (compatible)
       return needMedia
         ? "用于识别说话内容、配音和生成画面。两家平台分别计费。"
         : "只用其他平台策划时可留空。配音和生成画面需要这把密钥。";
     if (!home) return undefined;
     return mediaStored && !mediaKey
-      ? "用于编剧、配音和生成画面，按用量计费。"
-      : "只需一把密钥即可编剧、配音和生成画面，按用量计费。";
+      ? "openDEO 免费开源。AI 服务由 MiniMax 按用量计费。"
+      : "只需一把密钥就能编剧、配音和生成画面。\nopenDEO 免费开源，AI 服务由 MiniMax 按用量计费。";
   }
   function dismiss() {
     if (changing) return;
@@ -427,7 +433,7 @@ export function SettingsPanel({
     </>
   );
   const pending = <LoaderCircle className="opset-spin" />;
-  const showSave = home || changed;
+  const showSave = page !== "storage" && (home || changed);
   return (
     <dialog
       ref={dialog}
@@ -454,7 +460,7 @@ export function SettingsPanel({
               type="button"
               className="icon"
               aria-label={"返回" + titles[parent]}
-              disabled={!!busy}
+              disabled={!!busy || savingStorage}
               onClick={() => navigate(parent)}
             >
               <ChevronLeft />
@@ -481,12 +487,31 @@ export function SettingsPanel({
           {confirmation ? (
             <p className="opset-question">
               {confirmation === "test"
-                ? "向主模型发送一条简短文字，可能产生少量费用。不会发送项目内容或保存设置。"
-                : "这台电脑上保存的密钥和设置将被移除。已有项目和素材都会保留。"}
+                ? "向主模型发送一条简短文字，可能产生少量费用，由模型服务商收取。不会发送项目内容或保存设置。"
+                : "清除本机保存的密钥和 AI 设置。项目、素材和保存位置都会保留。"}
             </p>
           ) : (
             <fieldset className="opset-stack" disabled={!!busy}>
-              {home && media}
+              {home && (
+                <>
+                  {media}
+                  <button
+                    type="button"
+                    className="opset-row opset-list"
+                    onClick={() => navigate("storage")}
+                  >
+                    <Folder aria-hidden="true" />
+                    <span className="grow">{titles.storage}</span>
+                    <ChevronRight aria-hidden="true" />
+                  </button>
+                </>
+              )}
+              {page === "storage" && (
+                <ProjectStorage
+                  onSaving={setSavingStorage}
+                  onChange={onStorageChange}
+                />
+              )}
               {page === "advanced" && (
                 <>
                   <SettingsIndex

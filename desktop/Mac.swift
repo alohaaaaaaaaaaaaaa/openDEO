@@ -117,7 +117,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         if closing { return }
         guard line.range(of: #"^(READY|REUSE) http://127\.0\.0\.1:[0-9]{1,5}/$"#, options: .regularExpression) != nil,
               let value = line.split(separator: " ").last, let url = URL(string: String(value)) else {
-            failure("请检查应用是否完整。启动日志保存在项目目录的 startup.log。")
+            failure("请检查应用是否完整。启动日志位于 \(base.appendingPathComponent("startup.log").path)")
             return
         }
         ownsService = line.hasPrefix("READY ")
@@ -141,7 +141,25 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     @objc func browser() { if let url = address { NSWorkspace.shared.open(url) } }
-    @objc func folder() { NSWorkspace.shared.open(base) }
+    @objc func folder() {
+        guard let address, !closing else { return }
+        // Use the service's current selection even when a browser tab changed it.
+        var request = URLRequest(url: address.appendingPathComponent("api/storage/open"), timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("1", forHTTPHeaderField: "X-openDEO")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            guard (response as? HTTPURLResponse)?.statusCode != 200 else { return }
+            DispatchQueue.main.async {
+                guard !self.closing else { return }
+                let alert = NSAlert()
+                alert.messageText = "无法打开项目目录"
+                alert.informativeText = "请检查硬盘连接，或在设置中重新选择保存位置。"
+                alert.beginSheetModal(for: self.window)
+            }
+        }.resume()
+    }
     @objc func oldFolder() { NSWorkspace.shared.open(Self.previous) }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

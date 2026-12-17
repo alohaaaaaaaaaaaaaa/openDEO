@@ -95,7 +95,7 @@ export function Import({
           shared +
           "发送给你设置的服务。" +
           speech +
-          "分析可能产生费用。确认开始？",
+          "AI 服务商可能按用量计费。确认开始？",
       )
     )
       act("understand", { settings: { ...prefs, notes: brief } });
@@ -285,7 +285,7 @@ export function Script({ act }: Pick<Props, "act">) {
       <CircleCheck />
       <h2>剪辑方向已确定</h2>
       <p className="muted">
-        下一步用 AI 编排镜头，可能产生模型费用。
+        下一步用 AI 编排镜头，服务商按用量计费。
         <br />
         你可以先看分镜，再决定是否制作。
       </p>

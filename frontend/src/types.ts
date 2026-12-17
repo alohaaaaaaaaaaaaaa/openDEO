@@ -190,6 +190,7 @@ export type Project = Summary & {
 };
 export type Library = {
   projects: Summary[];
+  unavailableCount?: number;
   configured: boolean;
   root: string;
   examples: string[];

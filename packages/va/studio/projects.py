@@ -15,7 +15,7 @@ import time
 import uuid
 import zipfile
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,6 +26,7 @@ from va.creative import DRAFT_NAME, clean_note, is_creative
 from va.media.ffmpeg import ffmpeg
 from va.studio import conversation, library
 from va.studio.recovery import adapt_fork, inspect_run, record_story_answer, redrawable_shots
+from va.studio.storage import ProjectLocations
 
 DELIVERY_MESSAGES = {
     "visual_gaps": "有画面缺口，请回到分镜补齐",
@@ -521,33 +522,56 @@ class Workspace:
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.locations = ProjectLocations(self.root)
         self.lock = threading.RLock()
         self.active = set()
         self._writers = Counter()
         self.processes = {}
         self._jobs = {}
         self._covers = None
-        for path in self.root.glob("*/project.json"):
-            if library.linked(path.parent) or library.linked(path):
-                continue
-            meta = load(path)
-            if meta.get("busy"):
-                meta.update(busy="", error="上一次任务中断。已保留输入和完成的版本，可重试。")
-                save(path, meta)
-            history = load(path.parent / "conversation.json")
-            if history and (history.get("pending") or "submitted" in history):
-                history.pop("submitted", None)
-                history.update(pending=False, proposals=[])
-                conversation.message(history, meta, "上次讨论已中断，要求已保留。请再发一句补充以重新整理。")
-                save(path.parent / "conversation.json", history)
+        # External drives may reconnect after startup. Recover each interrupted
+        # project on first access, never a live job when changing destinations.
+        self._recover = self._ids()
+        for pid in tuple(self._recover):
+            with suppress(OSError, ValueError):
+                self.project(pid)
+
+    def _ids(self):
+        return self.locations.external.keys() | {
+            p.name for p in self.root.iterdir() if re.fullmatch("[0-9a-f]{12}", p.name)
+        }
 
     def project(self, pid):
         if not isinstance(pid, str) or not re.fullmatch("[0-9a-f]{12}", pid):
             raise ValueError("找不到此项目。")
-        p = self.root / pid
-        if library.linked(p) or library.linked(p / "project.json") or not (p / "project.json").is_file():
+        with self.lock:
+            base = self.locations.checked(self.locations.external.get(pid, self.root))
+            p = base / pid
+            path = p / "project.json"
+            if library.linked(p) or library.linked(path) or not path.is_file() or p.is_mount():
+                raise ValueError("找不到此项目。")
+            if pid in self._recover:
+                self._recover_project(p)
+                self._recover.remove(pid)
+            return p
+
+    @staticmethod
+    def _recover_project(p):
+        path = p / "project.json"
+        meta = load(path)
+        if not isinstance(meta, dict) or meta.get("id") != p.name:
             raise ValueError("找不到此项目。")
-        return p
+        if meta.get("busy"):
+            meta.update(busy="", error="上一次任务中断。已保留输入和完成的版本，可重试。")
+            save(path, meta)
+        if library.linked(p / "conversation.json"):
+            return
+        history = load(p / "conversation.json")
+        if history and (history.get("pending") or "submitted" in history):
+            history.pop("submitted", None)
+            history.update(pending=False, proposals=[])
+            conversation.message(history, meta, "上次讨论已中断，要求已保留。请再发一句补充以重新整理。")
+            save(p / "conversation.json", history)
 
     def _editable(self, p):
         if load(p / "project.json").get("archived"):
@@ -586,7 +610,7 @@ class Workspace:
             p = self.project(pid)
             info = load(p / "project.json")
             if (info.get("id") != pid or info["run"] != body["run"] or info["name"] != body["name"]
-                    or p.resolve().parent != self.root):
+                    or p.resolve().parent != self.locations.external.get(pid, self.root)):
                 raise ValueError("项目已更新，请刷新后再确认删除。")
             if pid in self.active or info.get("busy") or self._writers[pid]:
                 raise ValueError("请等制作、上传或对话完成后再删除。")
@@ -613,6 +637,7 @@ class Workspace:
                 if p.is_dir() and not (p / "project.json").exists():
                     save(p / "project.json", info)
                 raise ValueError("删除未完成。请关闭正在使用的项目文件，检查剩余内容后重试。") from None
+            self.locations.forget(pid)
             return {"deleted": True}
 
     def storage(self, pid):
@@ -632,12 +657,27 @@ class Workspace:
 
     def create(self, name, options=None):
         defaults = {} if options is None else {"options": _project_options(options)}
-        pid = uuid.uuid4().hex[:12]
-        folder = self.root / pid
-        (folder / "materials").mkdir(parents=True)
-        save(folder / "project.json", {**defaults, "id": pid, "name": str(name).strip()[:100] or "未命名项目",
-             "stage": "import", "time": time.time(), "run": "001", "busy": "", "error": "", "mode": "", "archived": False})
-        return self.state(pid)
+        with self.lock:
+            base = self.locations.checked(self.locations.current)
+            pid = uuid.uuid4().hex[:12]
+            if pid in self.locations.external or (self.root / pid).exists():
+                raise ValueError("创建项目时遇到重名，请重试。")
+            folder = base / pid
+            # mkdir must be exclusive and non-recursive. Never recreate a
+            # missing mount point or overwrite a pre-existing project folder.
+            folder.mkdir()
+            try:
+                (folder / "materials").mkdir()
+                save(folder / "project.json", {**defaults, "id": pid, "name": str(name).strip()[:100] or "未命名项目",
+                     "stage": "import", "time": time.time(), "run": "001", "busy": "", "error": "", "mode": "", "archived": False})
+                self.locations.register(pid)
+            except Exception:
+                with suppress(OSError):
+                    (folder / "project.json").unlink(missing_ok=True)
+                    (folder / "materials").rmdir()
+                    folder.rmdir()
+                raise
+            return self.state(pid)
 
     def save_brief(self, pid, body):
         """Replace the local idea without asking the editor or queueing an edit."""
@@ -663,19 +703,26 @@ class Workspace:
     def list(self):
         with self.lock:
             projects = []
-            for f in self.root.glob("*/project.json"):
+            for pid in self._ids():
                 try:
-                    if library.linked(f.parent) or library.linked(f):
-                        continue
+                    f = self.project(pid) / "project.json"
                     info = load(f)
-                except OSError:
+                except (OSError, ValueError):
                     continue
-                if info is None:
+                if not isinstance(info, dict) or info.get("id") != pid:
                     continue
                 info.setdefault("archived", False)
                 info["hasCover"] = library.has_cover(f.parent, info.get("run"))
                 projects.append(info)
             return sorted(projects, key=lambda m: -m["time"])
+
+    def library_summary(self):
+        with self.lock:
+            projects = self.list()
+            # An unavailable drive leaves an entry in our index. Ignore any
+            # other directories, including projects owned by other libraries.
+            missing = self.locations.external.keys() - {p["id"] for p in projects}
+            return {"projects": projects, "unavailableCount": len(missing), "root": str(self.locations.current)}
 
     def chat(self, pid, body, *, editor_only=False):
         with self._writing(pid) as p:
@@ -1145,47 +1192,57 @@ class Workspace:
             info["error"] = str(exc)[:500]
         finally:
             with self.lock:
-                job = self._jobs.pop(p.name, None)
-                if job:
-                    job.close()
-                info.update(busy="", time=time.time())
-                save(p / "project.json", info)
-                self.active.discard(info["id"])
-                path = p / "conversation.json"
-                chat = load(path)
-                if chat and not (chat.get("draft") and info["stage"] in ("import", "direction")):
-                    chat.pop("draft", None)
-                    state = self.state(p.name)
-                    conversation.finish_job(chat, state, body, not info["error"] or body.get("_chat_saved"))
-                    if info.get("error") and not state.get("productionIssue"):
-                        conversation.message(chat, state, "本次操作未完成，请查看项目提示。")
-                    if chat["pending"] or chat["todo"] or not info["error"] and action in ("local", "answers", "script", "replan", "redraw", "understand"):
-                        conversation.propose(chat, state)
-                    elif state.get("productionIssue"):
-                        issue = state["productionIssue"]
-                        # A failed retry keeps the same cut. Avoid repeating its
-                        # initial instructions or forwarding arbitrary log text.
-                        text = (_REDRAW_FAILED if action == "redraw" and info["error"] == _REDRAW_FAILED
-                                else issue["title"] + " " + issue["message"])
-                        last = chat["messages"][-1] if chat["messages"] else {}
-                        if (last.get("run"), last.get("role"), last.get("text")) != (state["run"], "assistant", text):
-                            conversation.message(chat, state, text)
-                    elif not info["error"]:
-                        run = info["run"]
-                        preview = f"预览 V{run} 已做好，可以暂停画面告诉我哪里想改。"
-                        if action == "render" and info["mode"] == "local":
-                            report = load(p / "runs" / run / "m3/qc.json", {})
-                            seconds = report.get("metrics", {}).get("duration_s")
-                            if isinstance(seconds, (float, int)):
-                                preview = f"本机预览 V{run} 已做好，共 {seconds:g} 秒。"
-                        conversation.message(chat, state, {
-                            "render": preview,
-                            "revise": f"已保存 V{run}，可以和上一版对比。",
-                            "deliver": ("已保存待复核草稿，请先核对提示。" if info.get("delivery") == "needs_review"
-                                        else "导出已完成，可以保存影片和工程。"),
-                            "restore": "已切换版本。"
-                        }.get(action, "已保存。"))
-                    save(path, chat)
+                self._finish_worker(p, info, action, body)
+
+    def _finish_worker(self, p, info, action, body):
+        job = self._jobs.pop(p.name, None)
+        if job:
+            job.close()
+        info.update(busy="", time=time.time())
+        self.active.discard(info["id"])
+        try:
+            # A removable volume may have disappeared during a long render.
+            # Never recreate its project tree on the system disk.
+            self.project(p.name)
+            save(p / "project.json", info)
+        except (OSError, ValueError):
+            self._recover.add(p.name)
+            return
+        path = p / "conversation.json"
+        chat = load(path)
+        if chat and not (chat.get("draft") and info["stage"] in ("import", "direction")):
+            chat.pop("draft", None)
+            state = self.state(p.name)
+            conversation.finish_job(chat, state, body, not info["error"] or body.get("_chat_saved"))
+            if info.get("error") and not state.get("productionIssue"):
+                conversation.message(chat, state, "本次操作未完成，请查看项目提示。")
+            if chat["pending"] or chat["todo"] or not info["error"] and action in ("local", "answers", "script", "replan", "redraw", "understand"):
+                conversation.propose(chat, state)
+            elif state.get("productionIssue"):
+                issue = state["productionIssue"]
+                # A failed retry keeps the same cut. Avoid repeating its
+                # initial instructions or forwarding arbitrary log text.
+                text = (_REDRAW_FAILED if action == "redraw" and info["error"] == _REDRAW_FAILED
+                        else issue["title"] + " " + issue["message"])
+                last = chat["messages"][-1] if chat["messages"] else {}
+                if (last.get("run"), last.get("role"), last.get("text")) != (state["run"], "assistant", text):
+                    conversation.message(chat, state, text)
+            elif not info["error"]:
+                run = info["run"]
+                preview = f"预览 V{run} 已做好，可以暂停画面告诉我哪里想改。"
+                if action == "render" and info["mode"] == "local":
+                    report = load(p / "runs" / run / "m3/qc.json", {})
+                    seconds = report.get("metrics", {}).get("duration_s")
+                    if isinstance(seconds, (float, int)):
+                        preview = f"本机预览 V{run} 已做好，共 {seconds:g} 秒。"
+                conversation.message(chat, state, {
+                    "render": preview,
+                    "revise": f"已保存 V{run}，可以和上一版对比。",
+                    "deliver": ("已保存待复核草稿，请先核对提示。" if info.get("delivery") == "needs_review"
+                                else "导出已完成，可以保存影片和工程。"),
+                    "restore": "已切换版本。"
+                }.get(action, "已保存。"))
+            save(path, chat)
 
     def _command(self, p: Path, *args):
         log = p / "job.log"
@@ -1216,7 +1273,8 @@ class Workspace:
         if action in ("local", "understand"):
             self._require_complete_import(p)
         run = p / "runs" / info["run"]
-        run.mkdir(parents=True, exist_ok=True)
+        run.parent.mkdir(exist_ok=True)
+        run.mkdir(exist_ok=True)
         settings = body.get("settings", {})
         if action == "understand":
             settings = {**info.get("options", {}), **settings}

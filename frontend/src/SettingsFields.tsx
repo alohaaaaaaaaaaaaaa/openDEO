@@ -15,6 +15,7 @@ import { voiceLabel } from "./voices";
 export const titles = {
   home: "设置",
   advanced: "高级设置",
+  storage: "项目保存位置",
   voice: "旁白声音",
   service: "模型与连接",
 };

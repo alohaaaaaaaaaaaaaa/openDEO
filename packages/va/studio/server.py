@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from va.analysis.assets import kind_of
+from va.studio import folder_picker
 from va.studio.projects import Workspace, load, save
 from va.studio.report import report_parts
 from va.studio.settings import Settings, StorageUnavailable
@@ -124,6 +125,11 @@ class Handler(BaseHTTPRequestHandler):
             if end >= suffix_start:
                 self.wfile.write(suffix[max(0, start - suffix_start):end + 1 - suffix_start])
 
+    def _storage_info(self):
+        locations = self.server.workspace.locations
+        return {"root": str(locations.current), "defaultRoot": str(locations.default),
+                "canPick": folder_picker.can_pick_folder()}
+
     def _dispatch(self):
         ws = self.server.workspace
         if self.headers.get("Host") != self.server.address:
@@ -142,13 +148,15 @@ class Handler(BaseHTTPRequestHandler):
                 if match[1] in self.server.examples:
                     return self._file(self.server.examples[match[1]])
                 return self.send_error(404)
+            if path == "/api/storage":
+                return self._reply(self._storage_info())
             if path == "/api/settings":
                 return self._reply(self.server.settings.read())
             if path == "/api/projects":
                 from va.agent.llm import OpenAICompatLLM
                 model = os.environ.get("VA_LLM_MODEL")
                 configured = bool(model and OpenAICompatLLM(model).api_key)
-                return self._reply({"projects": ws.list(), "configured": configured, "root": str(ws.root),
+                return self._reply({**ws.library_summary(), "configured": configured,
                                     "examples": list(self.server.examples)})
             if match := re.fullmatch(r"/api/([a-f0-9]{12})/board/([0-9]{3,18})/([a-zA-Z0-9_-]{1,128})\.jpg", path):
                 from va.studio.board_still import board_still
@@ -213,6 +221,20 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         if not isinstance(body, dict):
             raise ValueError("请求内容须为 JSON 对象。")
+        if path == "/api/storage":
+            if set(body) != {"path"} or not isinstance(body["path"], str):
+                raise ValueError("请选择项目保存位置。")
+            with ws.lock:
+                ws.locations.choose(body["path"])
+                info = self._storage_info()
+            return self._reply(info)
+        if path in ("/api/storage/pick", "/api/storage/open"):
+            if body:
+                raise ValueError("请在设置中选择项目保存位置。")
+            if path.endswith("/pick"):
+                return self._reply({"path": folder_picker.pick_folder()})
+            folder_picker.open_folder(ws.locations.checked(ws.locations.current))
+            return self._reply({"opened": True})
         if path == "/api/settings/test":
             return self._reply(self.server.settings.test(body))
         if path in ("/api/settings/save", "/api/settings/clear"):
@@ -356,7 +378,7 @@ def serve(root: Path, port: int, auto_open: bool, *, desktop=False) -> int:
                 threading.Thread(target=on_close, daemon=True).start()
                 print(f"READY {url}", flush=True)
             else:
-                print(f"openDEO 工作台  {url}\n项目保存在 {httpd.workspace.root}\n按 Ctrl+C 关闭", flush=True)
+                print(f"openDEO 工作台  {url}\n项目保存在 {httpd.workspace.locations.current}\n按 Ctrl+C 关闭", flush=True)
             if auto_open:
                 threading.Timer(.3, webbrowser.open, args=(url,)).start()
             with suppress(KeyboardInterrupt):

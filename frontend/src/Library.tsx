@@ -160,11 +160,13 @@ function ProjectActions({
 
 export function Library({
   all,
+  unavailableCount = 0,
   reload,
   notify,
   files,
 }: {
   all: Summary[];
+  unavailableCount?: number;
   reload: () => void;
   notify: Notify;
   files: (p: Summary) => void;
@@ -172,6 +174,7 @@ export function Library({
   const [search, setSearch] = useState("");
   const [archived, setArchived] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [target, setTarget] = useState<Summary>();
   const [error, fail] = useState("");
   const searchBox = useRef<HTMLInputElement>(null);
@@ -193,6 +196,15 @@ export function Library({
     if (archived === next) return;
     setArchived(next);
     setSearch("");
+  }
+
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
   }
 
   async function toggle(p: Summary) {
@@ -266,11 +278,25 @@ export function Library({
                 />
               </label>
             )}
-            <NewProject />
           </>
         )}
+        {(!!all.length || unavailableCount > 0) && <NewProject />}
       </header>
-      {!all.length ? (
+      {unavailableCount > 0 && (
+        <div
+          className={shelf.length ? "libraryOffline" : "libraryEmpty"}
+          role="status"
+        >
+          {!shelf.length && <FolderClosed aria-hidden="true" />}
+          <p>
+            有 {unavailableCount} 个项目暂时无法显示，请检查硬盘连接和保存位置。
+          </p>
+          <button className="btn" onClick={refresh} disabled={refreshing}>
+            {refreshing ? "正在载入…" : "重新载入"}
+          </button>
+        </div>
+      )}
+      {!shelf.length && unavailableCount > 0 ? null : !all.length ? (
         <div className="libraryEmpty">
           <GalleryVerticalEnd aria-hidden="true" />
           <h2>制作第一支视频</h2>

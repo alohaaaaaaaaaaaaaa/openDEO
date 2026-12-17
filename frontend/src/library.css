@@ -96,6 +96,22 @@
     0 0 0 0.5px #00000008;
 }
 
+.libraryOffline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.libraryOffline .btn {
+  flex: none;
+  color: var(--accent);
+  background: transparent;
+  padding-inline: 6px;
+}
+
 .libraryEmpty {
   display: flex;
   flex-direction: column;

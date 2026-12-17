@@ -117,7 +117,7 @@ export function Conversation({
     if (
       online &&
       !window.confirm(
-        "将本次要求、对话历史及素材摘要发送至设置中的 AI 服务，可能产生模型费用。确认发送？",
+        "将本次要求、对话历史及素材摘要发送给你选择的 AI 服务商，对方可能按用量计费。确认发送？",
       )
     )
       return;
@@ -228,7 +228,7 @@ export function Conversation({
               )}
               {v.online && (
                 <details>
-                  <summary>查看方案和费用</summary>
+                  <summary>查看方案和 AI 服务费用</summary>
                   <p>{v.summary}</p>
                   <ul>
                     {v.changes.map((x, i) => (
@@ -318,7 +318,7 @@ export function Conversation({
             <p className="muted">
               {p.busy
                 ? "留言会保留，完成后再确认修改"
-                : "发送前会请你确认，服务商可能收费"}
+                : "发送前会请你确认，AI 服务商按用量计费"}
             </p>
           )}
         </footer>

@@ -446,7 +446,7 @@ function Overview({
               <p>对话里还没处理的要求会留到之后。</p>
             )}
             <p className="muted">
-              这一步会调用文字模型，按用量计费。补画后不会自动制作预览。
+              这一步会调用文字模型，由服务商按用量计费。补画后不会自动制作预览。
             </p>
             <div className="row">
               <button className="btn" onClick={close}>

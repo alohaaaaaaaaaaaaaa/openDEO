@@ -135,8 +135,8 @@ export function EditorDecision({
             {last && (
               <small className="muted">
                 {review
-                  ? "提交前会再确认返修费用。"
-                  : "只更新分镜，文字模型按用量计费。确认后才会制作画面。"}
+                  ? "返修前会请你确认 AI 画面预算。"
+                  : "只更新分镜，模型服务商按用量计费。确认后才会制作画面。"}
               </small>
             )}
             <div className="row between">
@@ -206,14 +206,14 @@ export function CostApproval({
         }}
       >
         <div className="costFigure">
-          <small>{revise ? "这次返修" : "画面生成估价"}</small>
+          <small>{revise ? "这次返修" : "MiniMax 画面生成估价"}</small>
           <strong>
             {revise ? "先沿用现有画面" : "约 ¥" + e.amount.toFixed(2)}
           </strong>
           <span>
             {revise
               ? "返修需要另生成多少画面，要审片后才能确定。"
-              : costs || "分镜里没有安排付费生成画面。"}
+              : costs || "这版分镜未安排 MiniMax 生成画面。"}
           </span>
         </div>
         {enabled && (
@@ -245,7 +245,7 @@ export function CostApproval({
               {!enabled
                 ? "已关闭画面生成。"
                 : revise
-                  ? "默认不花钱生成画面。如需生成，请填写金额。"
+                  ? "默认沿用现有画面。如需补充，请填写预算。"
                   : e.searches
                     ? "这版还要查找素材。找不到时，剪辑师只能在剩余预算内生成画面。"
                     : "制作和审片共用这笔预算。填 0 可关闭画面生成。"}
@@ -253,8 +253,8 @@ export function CostApproval({
           )}
           <p>
             {lower
-              ? "这一步只写分镜，文字模型按用量计费。"
-              : "确认后将联网制作。画面费用按估价控制，实际金额以账单为准。模型和配音另计。"}
+              ? "这一步只写分镜，由模型服务商按用量计费。"
+              : "openDEO 免费开源。确认后将联网制作，画面按估价控制用量，以 MiniMax 账单为准。模型和配音由服务商另计。"}
           </p>
         </div>
         <div className="row between">

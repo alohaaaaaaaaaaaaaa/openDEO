@@ -117,6 +117,7 @@
 }
 .opset-field p {
   font-weight: 400;
+  white-space: pre-line;
 }
 .opset-field .opset-link,
 .opset-hint {
@@ -371,4 +372,22 @@
   .opset-setting input[type="checkbox"]::after {
     display: none;
   }
+}
+.opset-path {
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.opset-storage-actions {
+  gap: 8px 16px;
+  margin-top: 4px;
+}
+.opset-storage-actions .btn {
+  margin-left: auto;
+}
+.opset-storage-notice {
+  margin-top: 0;
+  overflow-wrap: anywhere;
 }

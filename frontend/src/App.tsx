@@ -19,7 +19,7 @@ function Help({ close }: { close: () => void }) {
           ],
           [
             "没有素材怎么办？",
-            "写下你的想法就能开始。AI 可以查找素材、制作动画，也能按预算生成图片和视频。点「制作预览」查看估价，确认本次金额后才会生成画面。模型和配音另计。",
+            "写下你的想法就能开始。AI 可以查找素材、制作动画，也能按预算生成图片和视频。点「制作预览」查看 MiniMax 估价，确认本次金额后才会生成画面。模型和配音由服务商另计。",
           ],
           [
             "怎么让剪辑师改一处？",
@@ -27,11 +27,11 @@ function Help({ close }: { close: () => void }) {
           ],
           [
             "文件保存在哪里？",
-            "在「我的项目」点文件夹图标，能找到素材副本、预览和成片。点「…」可以归档或删除项目。归档后能恢复，删除后只保留项目外的原件。",
+            "在「设置」里打开「项目保存位置」，可以为新项目更换文件夹。在「我的项目」点文件夹图标查看素材、预览和成片，点「…」归档或删除。",
           ],
           [
             "什么时候会联网？",
-            "创建项目只在本机保存。确认分析、发送对话或使用在线制作时，会把相关内容交给你设置的服务，可能产生费用。制作中可以留言，完成后再确认修改。",
+            "创建项目只在本机保存。确认分析、发送对话或在线制作时，相关内容会发给你选择的 AI 服务商。openDEO 免费开源，在线用量由服务商计费。",
           ],
         ].map(([q, a]) => (
           <section key={q}>
@@ -193,6 +193,7 @@ export function App() {
           {list ? (
             <Library
               all={library.projects}
+              unavailableCount={library.unavailableCount}
               reload={reload}
               notify={notify}
               files={files}
@@ -219,6 +220,7 @@ export function App() {
         <SettingsPanel
           settings={settings}
           projectUses={projectUses}
+          onStorageChange={reload}
           onSave={(next) => {
             setSettings(next);
             reload();

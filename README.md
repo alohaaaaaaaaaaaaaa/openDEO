@@ -2,9 +2,9 @@
 
 **把素材拖进来，或者只写下一个想法。**
 
-openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个喜欢的方向，AI 帮你写剧本、挑镜头、配旁白和音乐。看预览时，想改哪儿就停在哪儿，直接告诉剪辑师。
+openDEO 是一款在本机运行的免费开源 AI 视频剪辑工具。你选一个喜欢的方向，AI 帮你写剧本、挑镜头、配旁白和音乐。看预览时，想改哪儿就停在哪儿，直接告诉剪辑师。
 
-[**下载桌面版**](https://github.com/alohaaaaaaaaaaaaaa/openDEO/releases/latest) · [看样片](#短片放映) · [怎么剪](#从五份素材到一支短片) · [费用与隐私](#费用与隐私)
+[**下载桌面版**](https://github.com/alohaaaaaaaaaaaaaa/openDEO/releases/latest) · [看样片](#短片放映) · [怎么剪](#从五份素材到一支短片) · [AI 服务与隐私](#ai-服务与隐私)
 
 ![在《街角的灯》第 10 秒暂停，打开剪辑师，附上播放时间，输入“这儿多留一秒，等面包鼓起来再切。”](assets/readme/review.webp)
 
@@ -54,7 +54,7 @@ openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个�
 
 ![冷巷暖炉的分镜概览，从清冷的街角到金黄的面包，可以直接制作预览](assets/readme/storyboard.webp)
 
-点「制作预览」，确认画面预算后就能先看一版。想自己把握节奏，也可以点「调整镜头」，换画面、改时长，或只改一句旁白。
+点「制作预览」，确认后就能先看一版。想自己把握节奏，也可以点「调整镜头」，换画面、改时长，或只改一句旁白。
 
 <details>
 <summary>展开看这 21 秒的六个镜头</summary>
@@ -81,10 +81,10 @@ openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个�
 
 1. [下载桌面版](https://github.com/alohaaaaaaaaaaaaaa/openDEO/releases/latest)，选择 Mac（Apple 芯片）或 Windows（64 位）。
 2. 完整解压，双击 `openDEO.app` 或 `openDEO.exe`。也可以双击「打开网页版」。
-3. 打开右上角的「设置」，填入 MiniMax 密钥并保存。没有密钥可以点「如何获取」。
+3. 在右上角「设置」里填入自己的 [MiniMax API Key](https://platform.minimax.cn/console/keys) 并保存。也可以点「如何获取」查看步骤。
 
 <p align="center">
-  <img src="assets/readme/settings.webp" alt="设置中只需填写 MiniMax 密钥，右侧可查看如何获取" width="580">
+  <img src="assets/readme/settings.webp" alt="在设置中填写 MiniMax 官网密钥，也可更改新项目的保存位置" width="580">
 </p>
 
 <details>
@@ -100,18 +100,18 @@ openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个�
 
 </details>
 
-## 费用与隐私
+## AI 服务与隐私
 
-**做一支片要花多少钱？** 制作预览前，工作台会根据分镜估算生成图片和视频的费用。你可以用人民币设定预算，也可以让 AI 按更低的预算重排分镜。模型和语音服务另行计费。
+**openDEO 免费开源，剪辑和导出都不收费。**
+
+**谁收取 AI 服务费？** 使用自己的 MiniMax 密钥时，编剧、配音和生成画面等费用由 **MiniMax** 按用量收取。你可以在 MiniMax 官网查看账单。若单独更换了策划模型，策划费用由你选择的服务商收取。
 
 <details>
-<summary>画面预算怎么填？</summary>
+<summary>为什么制作预览前会看到「画面预算」？</summary>
 
-制作和审片共用这笔画面预算。填 0 会关闭付费图片和视频生成。费用按估价控制，实际金额以服务商账单为准。
+「画面预算」是你给 MiniMax 生成图片和视频设的用量限制。填写预算不会扣款。制作预览前，你可以看估价、调整预算，或让 AI 重新安排镜头。
 
-<p align="center">
-  <img src="assets/readme/budget.webp" alt="制作预览前确认人民币画面预算，此分镜无需额外生成画面" width="540">
-</p>
+填 0 可关闭付费图片和视频生成。编剧和配音等服务仍由对应的 AI 服务商按用量计费。
 
 </details>
 
@@ -119,14 +119,18 @@ openDEO 是一款在本机运行的开源 AI 视频剪辑工具。你选一个�
 
 **密钥保存在哪里？** macOS 使用系统钥匙串，Windows 使用当前用户的系统加密保护。系统无法安全保存时，可以选「临时使用」。
 
-**文件存在哪儿？** 项目保存在本机。完整工程 ZIP 包含时间线和用到的素材，分享前请核对内容和授权。
+**文件存在哪儿？** 在「设置 → 项目保存位置」选择文件夹，新项目的素材副本、预览和成片就会保存在那里。已有项目留在原处，仍可从「我的项目」打开。
 
 <details>
-<summary>查看默认项目位置</summary>
+<summary>在 Windows 上使用 D 盘，或查看默认项目位置</summary>
+
+例如，选择已有的 `D:\视频` 文件夹，openDEO 会把新项目放在 `D:\视频\openDEO`。设置和项目索引仍保存在原来的位置。使用外接硬盘时，请在剪辑期间保持连接。
 
 - Mac 桌面版　`~/Library/Application Support/openDEO/projects`
 - Windows 桌面版　`%LOCALAPPDATA%\openDEO\projects`
 - 从源码启动　项目根目录下的 `out/studio/`
+
+完整工程 ZIP 包含时间线和用到的素材，分享前请核对内容和授权。
 
 </details>
 

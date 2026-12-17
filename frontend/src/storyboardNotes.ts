@@ -46,7 +46,7 @@ const messages = new Map([
   ["NO_FOLEY", "关键动作还没配上声音。"],
   ["STILL_RUN", "这段静图停留较久，试试用视频接上关键动作。"],
   ["MOTION_REQUIRED", "这里需要连续动作，静图只能呈现其中一刻。"],
-  ["VISUAL_BUDGET", "这版分镜的画面生成费用可能超出预算。"],
+  ["VISUAL_BUDGET", "这版分镜可能超出画面生成预算。"],
   ["EMPTY_REVEAL", "这里点开后只显示了名称，可以补上观众想看的内容。"],
   ["REPEATED_HOOK", "开头两镜说了同一句话，可以精简其中一处。"],
   ["FALSE_FLOW", "一个动作被拆成了好几步，可以换成连续画面。"],

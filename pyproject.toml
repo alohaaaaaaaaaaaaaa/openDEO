@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openDEO"
-version = "0.4.0"
+version = "0.5.0"
 description = "openDEO local video studio, review and delivery"
 requires-python = ">=3.12"
 license = "MIT"

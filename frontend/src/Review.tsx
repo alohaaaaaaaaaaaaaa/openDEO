@@ -47,7 +47,7 @@ export function RewriteForm({ p, act }: Pick<Props, "p" | "act">) {
         <small role="alert">修改后的要求请控制在 4000 字以内。</small>
       )}
       <p className="muted">
-        原稿会保留在「历史版本」。<span>在线模型按用量计费。</span>
+        原稿会保留在「历史版本」。<span>模型服务商按用量计费。</span>
       </p>
       <div className="row between wrap">
         <button
@@ -141,7 +141,7 @@ export function ProductionNotice({
               视频串起同一场景里的动作，配上合成音效，不加旁白和配乐。
             </p>
             <p className="muted">
-              这一步只写分镜，文字模型按用量计费。画面生成前会请你确认估价。原版保留在历史版本里。
+              这一步只写分镜，由模型服务商按用量计费。画面生成前会请你确认估价。原版保留在历史版本里。
             </p>
             <div className="row">
               <button className="btn" onClick={close}>

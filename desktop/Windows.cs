@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,8 +16,8 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("openDEO")]
 [assembly: AssemblyProduct("openDEO")]
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyInformationalVersion("0.4.0")]
+[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyInformationalVersion("0.5.0")]
 
 internal sealed class StudioWindow : Form
 {
@@ -92,7 +93,7 @@ internal sealed class StudioWindow : Form
                 bar.Items.Add(oldFolder);
             }
         }
-        folder.Click += (sender, e) => Open(data);
+        folder.Click += OpenProjectFolder;
         message.Dock = DockStyle.Fill;
         message.TextAlign = ContentAlignment.MiddleCenter;
         message.Text = "正在启动 openDEO…";
@@ -126,6 +127,33 @@ internal sealed class StudioWindow : Form
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "openDEO"); }
+    }
+
+    private async void OpenProjectFolder(object sender, EventArgs e)
+    {
+        if (closing || !folder.Enabled || address == null) return;
+        folder.Enabled = false;
+        try {
+            // Also works when WebView2 is unavailable and the editor is in a browser.
+            var request = WebRequest.CreateHttp(address + "api/storage/open");
+            request.Proxy = null;
+            request.AllowAutoRedirect = false;
+            request.Method = "POST";
+            request.Headers["X-openDEO"] = "1";
+            request.ContentType = "application/json";
+            var body = Encoding.UTF8.GetBytes("{}");
+            request.ContentLength = body.Length;
+            using (var stream = await request.GetRequestStreamAsync())
+                await stream.WriteAsync(body, 0, body.Length);
+            using (var response = (HttpWebResponse)await request.GetResponseAsync()) {
+                if (response.StatusCode != HttpStatusCode.OK) throw new WebException();
+            }
+        } catch (Exception) {
+            if (!closing && !IsDisposed)
+                MessageBox.Show(this, "无法打开项目目录。请检查硬盘连接，或在设置中重新选择保存位置。", "openDEO");
+        } finally {
+            if (!closing && !IsDisposed) folder.Enabled = browser.Enabled;
+        }
     }
 
     private Process Launch()
@@ -162,7 +190,6 @@ internal sealed class StudioWindow : Form
     {
         try {
             Directory.CreateDirectory(data);
-            folder.Enabled = true;
             child = Launch();
             var ready = child.StandardOutput.ReadLineAsync();
             if (await Task.WhenAny(ready, Task.Delay(60000)) != ready)
@@ -173,7 +200,7 @@ internal sealed class StudioWindow : Form
             if (!hello.Success || int.Parse(hello.Groups[3].Value) > 65535)
                 throw new InvalidOperationException(lastError ?? "未收到本机工作台地址，请检查解压后的文件。");
             address = hello.Groups[2].Value;
-            browser.Enabled = true;
+            browser.Enabled = folder.Enabled = true;
             bool reuse = hello.Groups[1].Value == "REUSE";
             if (reuse) Text = "openDEO  ·  已连接现有工作台";
             _ = WatchService(reuse);
@@ -190,7 +217,7 @@ internal sealed class StudioWindow : Form
             while (await child.StandardOutput.ReadLineAsync() != null) { }
         } catch (IOException) { }
         if (closing || reuse || IsDisposed) return;
-        browser.Enabled = false;
+        browser.Enabled = folder.Enabled = false;
         ShowStatus("本机工作台已停止。请重新打开 openDEO。\r\n\r\n" + lastError);
     }
 
@@ -270,7 +297,7 @@ internal sealed class StudioWindow : Form
         e.Cancel = true;
         if (closing) return;
         closing = true;
-        browser.Enabled = false;
+        browser.Enabled = folder.Enabled = false;
         ShowStatus("正在关闭工作台，等待当前剪辑任务完成…");
         // EOF ends only the server we started. A REUSE process never owns that server.
         try { child.StandardInput.Close(); }
