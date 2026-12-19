@@ -574,13 +574,31 @@ function ShotRow({
   const local = project.mode === "local";
   const illustration = isIllustration(v);
   const unfinished = missingIllustration(shot);
+  // The editable copy deliberately omits the artwork and source program.
+  const programmed =
+    illustration &&
+    typeof project.plan?.lines.find((row) => row.id === shot.id)?.visual.params
+      ?.program === "string";
+  const [showStudy, setShowStudy] = useState(false);
+  const study =
+    (unfinished || programmed) && /^[a-zA-Z0-9_-]{1,128}$/.test(shot.id)
+      ? project.plan?.art_studies
+          ?.slice()
+          .reverse()
+          .find((s) => s.shots.includes(shot.id))
+      : undefined;
+  const reviews = study?.passes.filter(
+    (p) => p.stage === "still" && p.observed,
+  );
   const Fields = missing || unfinished ? "details" : "div";
   const heading = unfinished
     ? "动画未完成"
     : missing
       ? "缺少画面"
       : illustration
-        ? "原创插画"
+        ? programmed
+          ? "程序动画"
+          : "原创插画"
         : headings[v.type] || "画面";
   const title = v.type === "text_card";
   const imageTitle = headline !== undefined;
@@ -802,6 +820,36 @@ function ShotRow({
                 upload={upload}
               />
             </div>
+            {study && (study.still || study.candidate) && (
+              <details
+                className="cut-study"
+                onToggle={(event) => setShowStudy(event.currentTarget.open)}
+              >
+                <summary>
+                  查看美术校样 <ChevronDown aria-hidden="true" />
+                </summary>
+                {showStudy && (
+                  <figure>
+                    <img
+                      src={`/api/${project.id}/board/${project.run}/${shot.id}.jpg?study=1`}
+                      alt="本组镜头的代表静帧"
+                    />
+                    <figcaption>
+                      {study.shots.length > 1 && "全组代表构图 · "}
+                      {study.still ? "静帧已通过" : "静帧未通过"}
+                      {reviews?.length
+                        ? ` · 静帧审看 ${reviews.length} 次`
+                        : ""}
+                      {study.status === "needs_review"
+                        ? " · 动作待复核"
+                        : study.status === "sampled"
+                          ? " · 动作抽帧通过"
+                          : " · 动画未完成"}
+                    </figcaption>
+                  </figure>
+                )}
+              </details>
+            )}
             {graphic && !illustration && (
               <details className="cut-style">
                 <summary>

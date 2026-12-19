@@ -1,8 +1,8 @@
 """Code-drawn animations: template + params -> mp4.
 
 The planner picks a template and fills its params; this module draws every
-frame with PIL (2x supersampled) and pipes the frames to ffmpeg. No
-model-written code runs here. Layout resolves against the canvas, reserving
+frame with PIL and pipes the frames to ffmpeg. Procedural artwork is
+interpreted in a separate worker. Layout resolves against the canvas, reserving
 the bottom quarter of the frame for captions.
 
   count_up     a number counting up to its value           2,400 km of coastline
@@ -39,6 +39,7 @@ from va.media.text import font_path
 from va.sourcing.typography import Color, Style, _display_font, _style, _surface, _wrap
 
 STYLE = _style("cinema")
+FPS = 25
 
 
 # --------------------------------------------------------------------------
@@ -683,6 +684,21 @@ class Template:
     doc: str            # one line for the planner prompt
 
 
+def _prepare_illustration(params: dict) -> dict:
+    if "program" in params:
+        from va.sourcing.paint_process import prepare
+        return prepare(params)
+    return artwork.prepare(params)
+
+
+def _draw_illustration(frame: Frame, t: float, params: dict) -> None:
+    if "program" in params:
+        from va.sourcing.paint_process import still
+        frame.img.paste(still(params, frame.img.size, t))
+    else:
+        artwork.draw(frame, t, params)
+
+
 TEMPLATES: dict[str, Template] = {
     "count_up": Template(_prep_count, _draw_count, False, True,
                          "{value, start?, unit?, label?, kicker?}：一个数字增长到目标值（距离、重量、价格、人数）"),
@@ -690,7 +706,7 @@ TEMPLATES: dict[str, Template] = {
                             "{items:[{label, value, highlight?}], unit?, title?}：2-6 项数值对比（价格、速度、销量）"),
     "path_trace": Template(_prep_path, _draw_path, True, True,
                            "{shape: figure8|loop|arc|wave|spiral, label?, title?}：只用于观众需要看懂的物体运动轨迹，说明对象和轨迹含义。不能用曲线代替实景或气氛空镜"),
-    "illustration": Template(artwork.prepare, artwork.draw, True, False, "原创分层插画"),
+    "illustration": Template(_prepare_illustration, _draw_illustration, True, False, "原创分层插画"),
     "vignette": Template(vignette.prepare, vignette.draw, True, False, vignette.DOC),
     "dialogue": Template(dialogue.prepare, dialogue.draw, True, False, dialogue.DOC),
     "mechanism": Template(mechanism.prepare, mechanism.draw, True, False, mechanism.DOC),
@@ -711,7 +727,7 @@ TEMPLATES: dict[str, Template] = {
 # renderer catalog. Those belong to the shot director after the story exists.
 STORY_CAPABILITIES = (
     "按观众要看清的细节选择来源。连续表演、真实质感和复杂动作需要合适的视频。"
-    "内置动画能做简单操作示意、数值对照和无字插画。插画靠分层移动、旋转、缩放和切换姿态，"
+    "内置动画能做简单操作示意、数值对照和无字插画。需要时可逐帧计算轮廓、位置、形变、光影与投影，"
     "无法精确排字或表演复杂动作。示意不能冒充实录。不要把现成模板当剧情。"
 )
 
@@ -761,6 +777,10 @@ def normalize(spec: dict) -> tuple[str, dict]:
     params["illustrative"] = bool(spec.get("illustrative", raw.get("illustrative", TEMPLATES[template].illustrative)))
     if template in ("walkthrough", "mechanism", "vignette", "dialogue", "illustration"):
         params["illustrative"] = True
+    # Only the production brief can declare an original text-free work.
+    # A model-supplied illustrative=False cannot disable disclosure.
+    if template == "illustration" and spec.get("_wordless_art") is True:
+        params["illustrative"] = False
     return template, params
 
 
@@ -778,16 +798,78 @@ def _background(w: int, h: int, style: Style) -> Image.Image:
     return Image.composite(Image.new("RGB", (w, h), style.bg_top), Image.new("RGB", (w, h), style.bg_bottom), grad)
 
 
-def render(spec: dict, out: Path, seconds: float, size: tuple[int, int] = (1920, 1080), fps: int = 25,
-           supersample: int = 2, style: Style = STYLE) -> Path:
+def frame_count(seconds: float, fps: int = FPS) -> int:
+    return max(2, round(seconds * fps))
+
+
+def _program_clip(params, out, seconds, size, fps, supersample, style, plate):
+    from va.sourcing.cards import chip_image
+    from va.sourcing.paint_process import frames
+
+    w, h = size
+    count = frame_count(seconds, fps)
+    if count > 3000:
+        raise ValueError("单个程序镜头超过 3000 帧，请分镜。")
+    if plate is not None and plate.size != size:
+        raise ValueError("底图与输出画幅不一致。")
+    chip = chip_image("AI 生成", size) if plate is not None else None
+    sampling = min(supersample, 2) if w*h <= 2_250_000 else 1
+    raster = w*sampling, h*sampling
+    times = [i/(count-1) for i in range(count)]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # A late failed invariant cannot publish a truncated take or destroy a prior render.
+    with tempfile.TemporaryDirectory(dir=out.parent) as folder, tempfile.TemporaryFile() as log:
+        temp = Path(folder) / "take.mp4"
+        with frames(params, raster, times, plate=plate) as stream, subprocess.Popen(
+                [which("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                 "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset",
+                 "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(temp)],
+                stdin=subprocess.PIPE, stderr=log) as encoder:
+            for image, _ in stream:
+                if raster != size:
+                    image = image.resize(size, Image.Resampling.LANCZOS)
+                if chip is not None:
+                    image.paste(chip, (0, 0), chip)
+                elif params["illustrative"]:
+                    frame = Frame(image, style)
+                    frame.chip("示意")
+                    image = frame.img
+                encoder.stdin.write(image.tobytes())
+        if encoder.returncode:
+            log.seek(0)
+            raise RuntimeError(f"animation encode failed: {log.read().decode('utf-8', 'ignore')[-300:]}")
+        temp.replace(out)
+    return out
+
+
+def render(spec: dict, out: Path, seconds: float, size: tuple[int, int] = (1920, 1080), fps: int = FPS,
+           supersample: int = 2, style: Style = STYLE, *, generated_plate: Image.Image | None = None) -> Path:
     template, params = normalize(spec)
     if style is STYLE:
         style = _style(spec.get("theme"))
+    if template == "illustration" and "program" in params:
+        try:
+            return _program_clip(params, out, seconds, size, fps, supersample, style, generated_plate)
+        except ValueError as exc:
+            if supersample <= 1 or size[0]*size[1] > 2_250_000 or "canvas pixel budget exceeded" not in str(exc):
+                raise
+            # Large gradient fills can hit the absolute work cap at 4x area.
+            # Keep the same output resolution, frame times and checks.
+            return _program_clip(params, out, seconds, size, fps, 1, style, generated_plate)
     tpl = TEMPLATES[template]
     w, h = size
     cw, ch = w * supersample, h * supersample
-    base = _background(cw, ch, style)
-    n = max(2, round(seconds * fps))
+    if generated_plate is not None:
+        from va.sourcing.cards import chip_image
+
+        if (template != "illustration" or generated_plate.size != size or "camera_end" in params
+                or params.get("camera", [500, 500, 1]) != [500, 500, 1]):
+            raise ValueError("生成底图只支持同画幅固定机位的插画前景")
+        base = generated_plate.resize((cw, ch))
+        chip = chip_image("AI 生成", size)
+    else:
+        base = _background(cw, ch, style)
+    n = frame_count(seconds, fps)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as log:
         proc = subprocess.Popen(
@@ -811,12 +893,19 @@ def render(spec: dict, out: Path, seconds: float, size: tuple[int, int] = (1920,
                 if template == "timeline" and spec.get("answer_first"):
                     p = min(1., max(p, i / (fps * 1.2)))
                 if template == "pictogram" and "reveal_at" in params:
-                    # The reveal is tied to speech time, independent of the
-                    # early chart hold. Leave the final result time to read.
+                    # Keep the conventional reading hold for hand-set cues.
+                    # Never pull a recorded answer forward through a pause.
                     length = (n - 1) / fps
-                    at = min(params["reveal_at"], length * .72)
+                    at = (min(spec["voice_reveal_s"], length) if "voice_reveal_s" in spec
+                          else min(params["reveal_at"], length * .72))
                     params["_reveal_progress"] = seg(i / fps, at, min(length, at + min(.4, length * .22)))
                 frame = Frame(base, style)
+                if generated_plate is not None:
+                    artwork.draw(frame, p, params, foreground=True)
+                    composite = frame.img.resize(size, Image.Resampling.BILINEAR)
+                    composite.paste(chip, (0, 0), chip)
+                    proc.stdin.write(composite.tobytes())
+                    continue
                 tpl.draw(frame, p, params)
                 if params.get("illustrative") and template != "mechanism":
                     frame.chip(walkthrough.disclosure(params) if template == "walkthrough" else "示意")

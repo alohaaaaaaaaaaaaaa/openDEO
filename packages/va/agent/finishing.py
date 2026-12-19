@@ -74,13 +74,58 @@ _NO_FOLEY = re.compile(rf"(?:不(?:允许|要|用|加|能|可|接受|需要)?|�
                        rf"(?:使用|添加|做|用|加)?(?:任何|额外的?)?(?:{_FOLEY}|音效)")
 _MUTE = re.compile(r"(?:全片|整片|全程|整条片子|成片)(?:保持|完全|都)?(?:静音|无声|不要声音|不加声音)"
                    r"|^(?:静音|完全静音|无声|mute|silent)$", re.M)
+_LOCAL_SOUND = re.compile(r"开头|开场|片头|片尾|结尾|中间|[前后]半|这一?[镜段]|[第前后头].{1,5}[镜段秒分]")
+_VOICE = r"(?:解说|旁白|配音|口播)"
+_NO_VOICE = re.compile(rf"(?:无|不(?:要|用|需要|能)?|别|去掉|没有|禁止|取消|关闭)"
+                       rf"(?:添加|加|用|配)?(?:任何|额外的?)?{_VOICE}|no (?:voice|narration)")
+_ADD_VOICE = re.compile(rf"(?:加|要|用|配|保留|改为|改成|全程|全片)(?:有|上|一段|一点|少量)?(?:[男女轻]声)?{_VOICE}"
+                        rf"|(?:少量|轻){_VOICE}|(?:逐字|按原稿|照稿)(?:朗读|读|念)")
+
+
+def _voice_option(brief: Brief) -> str:
+    field = brief.fields.get("voiceover")
+    if not field or not field.locked or field.value is None:
+        return ""
+    # A sample line is dialogue. Only the switch in a structured option is a decision.
+    value = field.value.get("enabled", "") if isinstance(field.value, dict) else field.value
+    option = str(value).strip().lower() if value is not None else ""
+    if option in ("false", "none", "off", "no", "否", "无", "不要", "关闭"):
+        return "无旁白"
+    if option in ("true", "on", "yes", "是", "要", "开启", "旁白", "解说", "口播", "配音"):
+        return "加旁白"
+    return option
+
+
+def _sound_clauses(value: str) -> list[str]:
+    # Strip quoted material before splitting so punctuation inside a line of
+    # script cannot turn the next few words into a soundtrack instruction.
+    value = re.sub(r'“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"', "", value)
+    value = re.sub(r"((?:原文|原稿|台词|文案|字幕|旁白稿|[读念]出?)\s*[:：])\s*[^，,。；;\s][^\n]*", r"\1", value)
+    return [s.strip() for s in re.split(r"[，,。；;\n]", value) if s.strip()]
+
+
+def _narration_choice(clauses: list[str]) -> str:
+    # A request for a spoken passage matters even if other scenes are silent.
+    for clause in reversed(clauses):
+        if re.search(r"要不要|是否|可有可无|可选|可以加|视情况|[？?]", clause):
+            continue
+        # Existing recorded speech belongs to the source track. Preserving
+        # it never commissions a second reading of the same words.
+        clause = re.sub(rf"(?:保留|沿用|用|留下)(?:原有的?|现有的?|录好的?|原片的?|已有的?)?"
+                        rf"{_VOICE}(?:的?(?:原声|录音|同期声|音轨|片段))", "", clause)
+        if _NO_VOICE.search(clause):
+            if not _LOCAL_SOUND.search(clause):
+                return "off"
+        elif _ADD_VOICE.search(clause):
+            return "on"
+    return "auto"
 
 
 @dataclass(frozen=True)
 class _SoundIntent:
     mute: bool
     no_music: bool
-    no_voice: bool
+    narration: str
     original_only: bool
     keep_source: bool
     no_source: bool
@@ -88,21 +133,22 @@ class _SoundIntent:
     no_foley: bool
     want_foley: bool
 
+    @property
+    def no_voice(self) -> bool:
+        return self.narration == "off"
+
 
 def _sound_intent(brief: Brief) -> _SoundIntent:
     """Read explicit, locked choices. Leave shot-specific notes to the director."""
-    vo = _locked(brief, "voiceover")
     mix = _locked(brief, "music")
-    note = _locked(brief, "creative_note")
-    # Clarifications contain both the question and the author's answer.
-    # Only the latter may change the soundtrack.
+    # The dedicated choice supersedes the draft. Later answers may revise it.
+    choices = [_locked(brief, "creative_note"), mix, _voice_option(brief)]
     replies = brief.fields.get("clarifications")
     if replies and replies.locked and isinstance(replies.value, list):
-        note += "".join("\n" + str(row["answer"]).lower() for row in replies.value
-                        if isinstance(row, dict) and row.get("answer"))
-    clauses = [s.strip() for s in re.split(r"[，,。；;\n]", note)
-               if not re.search(r"开头|开场|片头|片尾|结尾|中间|这段|这一镜|第.{1,3}[镜段秒]", s)]
-    text = "\n".join((mix, vo, *clauses))
+        choices.extend(row["answer"].lower() for row in replies.value
+                       if isinstance(row, dict) and isinstance(row.get("answer"), str))
+    clauses = [part for value in choices for part in _sound_clauses(value)]
+    text = "\n".join(s for s in clauses if not _LOCAL_SOUND.search(s))
     mute = bool(_MUTE.search(text))
     no_foley = bool(_NO_FOLEY.search(text))
     no_ambience = mute or bool(re.search(r"纯音乐|只要音乐|不要环境声|无环境声", mix))
@@ -113,12 +159,16 @@ def _sound_intent(brief: Brief) -> _SoundIntent:
     no_source = bool(re.search(rf"(?:不要|不用|去掉|不保留){_SOURCE}", text))
     keep_source = not no_source and (only or bool(re.search(rf"(?:保留|使用|只留|只用){_SOURCE}", mix)))
     no_score_or_voice = mute or only or bool(re.search(rf"(?:只|仅)(?:用|留|保留|要)?{_FOLEY}", text))
-    no_voice = no_score_or_voice or vo in ("false", "none", "off", "否") or bool(re.search(
-        r"(?:无|不加|不要|不用|不配|去掉|没有|不需要)(?:任何|额外的?)?(?:解说|旁白|配音)|不配音|no (?:voice|narration)", text))
+    narration = "off" if no_score_or_voice else _narration_choice(clauses)
     no_music = no_score_or_voice or mix in ("false", "none", "off", "否") or bool(re.search(
         r"(?:无|不加|不要|不用|不配|去掉|没有|不需要)(?:任何|背景)?(?:音乐(?!天赋|基础|经验|知识)|配乐|bgm)|不配乐|no music", text))
-    return _SoundIntent(mute, no_music, no_voice, only and not (mute or fallback),
+    return _SoundIntent(mute, no_music, narration, only and not (mute or fallback),
                         keep_source, no_source, no_ambience, no_foley, want_foley)
+
+
+def narration_mode(brief: Brief) -> str:
+    """Return 'on' for requested speech, 'off' for a ban, 'auto' when left to the director."""
+    return _sound_intent(brief).narration
 
 
 def requires_source_audio(brief: Brief) -> bool:
@@ -166,8 +216,8 @@ def sound_decisions(plan: dict, brief: Brief) -> None:
 
 
 @lru_cache(maxsize=256)
-def _tts_edges(path: str, duration: int, mtime_ns: int, size: int) -> tuple[int, int]:
-    """Measure only edge padding on generated narration. Preserve breaths and internal pauses."""
+def _tts_edges(path: str, duration: int, mtime_ns: int, size: int) -> tuple[int, int] | None:
+    """First and last active 10 ms blocks, before the edit adds safety handles."""
     import numpy as np
 
     pcm = subprocess.run([which("ffmpeg"), "-v", "error", "-i", path, "-vn", "-ac", "1",
@@ -175,27 +225,33 @@ def _tts_edges(path: str, duration: int, mtime_ns: int, size: int) -> tuple[int,
                          check=True, capture_output=True, timeout=30).stdout
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
     if len(samples) < 1600:
-        return 0, duration
+        return None
     power = np.mean(samples[:len(samples) // 80 * 80].reshape(-1, 80) ** 2, axis=1)
     # Low thresholds protect softer consonants. Reject ambiguous/silent
     # measurements instead of treating an isolated click as the whole take.
     active = np.flatnonzero(power > max(16., np.percentile(power, 95) * .00025))
     if len(active) < 10:
-        return 0, duration
+        return None
     step = TICKS // 100
-    start = max(0, (int(active[0]) - 7) * step)
-    end = min(duration, (int(active[-1]) + 1 + 12) * step)
-    return (start, end) if start < end else (0, duration)
+    start = int(active[0]) * step
+    end = min(duration, (int(active[-1]) + 1) * step)
+    return (start, end) if start < end else None
 
 
-def voice_range(take: AssetMeta) -> tuple[int, int]:
-    """Source in/out in ticks. Never auto-trim an uploaded recording."""
-    if take.generator == "tts":
+def _voice_activity(take: AssetMeta | None) -> tuple[int, int] | None:
+    if take and take.generator == "tts":
         try:
             info = Path(take.path).stat()
             return _tts_edges(take.path, take.duration_ticks, info.st_mtime_ns, info.st_size)
         except (OSError, RuntimeError, subprocess.SubprocessError):
             pass
+    return None
+
+
+def voice_range(take: AssetMeta) -> tuple[int, int]:
+    """Keep 70/120 ms for breaths and soft consonants. Never trim an uploaded recording."""
+    if active := _voice_activity(take):
+        return max(0, active[0] - sec_to_ticks(.07)), min(take.duration_ticks, active[1] + sec_to_ticks(.12))
     return 0, take.duration_ticks
 
 
@@ -290,7 +346,56 @@ def _animation_timing(line: dict, take: AssetMeta | None, portrait: bool) -> Non
         at = ticks_to_sec(cues[1].start)
     else:
         at = ticks_to_sec(end - start) * _weight(before + sep) / _weight(text)
-    line["animation_timing"] = {"reveal_at": round(min(15., lead + at), 3)}
+    # The template's 15 s input limit applies to manually authored times.
+    # A delayed voice may reach the reveal later even on a valid long take.
+    line["animation_timing"] = {"reveal_at": round(lead + at, 3)}
+
+
+def _reserve_pauses(plan: dict, voice: dict[str, AssetMeta]) -> None:
+    """Spend only slack in the next recorded line. Picture edits and purchases stay fixed."""
+    if plan.get("issues"):
+        plan["issues"] = [i for i in plan["issues"] if i.get("code") not in ("PAUSE_SHORT", "PAUSE_UNVERIFIED")]
+
+    def active_span(row: dict) -> tuple[int, int] | None:
+        take = voice.get(row["id"])
+        active = _voice_activity(take)
+        if not active:
+            return None
+        # Match assemble() including L-cuts and the safety handles on both takes.
+        offset = (sec_to_ticks(row["start_s"]) + sec_to_ticks(row.get("voice_delay_s", 0.))
+                  + sec_to_ticks(.1) - voice_range(take)[0])
+        return offset + active[0], offset + active[1]
+
+    # Do not jump over a missing recording. A deliberately unvoiced cutaway,
+    # on the other hand, already contributes its full duration to this pause.
+    spoken = [row for row in plan["lines"] if row.get("narration") or row["id"] in voice]
+    for index, row in enumerate(spoken):
+        sound = row.get("sound")
+        target = sound.get("pause_after_s") if isinstance(sound, dict) else None
+        if type(target) not in (int, float) or not 0 < target <= 15:
+            continue
+        nxt = spoken[index + 1] if index + 1 < len(spoken) else None
+        left = active_span(row)
+        right = active_span(nxt) if nxt else None
+        if not left or (nxt and not right):
+            plan.setdefault("issues", []).append({"line": row["id"], "code": "PAUSE_UNVERIFIED",
+                "detail": "旁白缺失、使用上传的录音或未能测出字音边界。保留原时序，请回听这处停顿。"})
+            continue
+        gap = (right[0] if right else sec_to_ticks(plan["total_s"])) - left[1]
+        minimum = sec_to_ticks(target)
+        if nxt and gap < minimum:
+            delay = sec_to_ticks(nxt.get("voice_delay_s", 0.))
+            spare = sec_to_ticks(nxt["est_sec"]) - sec_to_ticks(_voice_slot(voice[nxt["id"]])) - delay
+            if spare > 0:
+                shift = min(spare, minimum - gap)
+                nxt["voice_delay_s"] = ticks_to_sec(delay + shift)
+                gap += shift
+        row["pause_timing"] = {"target_s": target, "actual_s": ticks_to_sec(gap),
+                               "next_line": nxt["id"] if nxt else None}
+        if gap < minimum:
+            plan.setdefault("issues", []).append({"line": row["id"], "code": "PAUSE_SHORT",
+                "detail": f"计划停顿 {target:g} 秒，原镜头内只能留出 {ticks_to_sec(gap):.2f} 秒。"
+                          "请检查句尾和接镜，优先利用已有动作或反应镜头。"})
 
 
 def time_shots(plan: dict, voice: dict[str, AssetMeta], fps: int = 25) -> None:
@@ -301,6 +406,7 @@ def time_shots(plan: dict, voice: dict[str, AssetMeta], fps: int = 25) -> None:
     for line in lines:
         line.pop("voice_delay_s", None)
         line.pop("voice_tail_s", None)
+        line.pop("pause_timing", None)
     for idx, line in enumerate(lines):
         take = voice.get(line["id"])
         length = float(line["est_sec"])
@@ -333,11 +439,12 @@ def time_shots(plan: dict, voice: dict[str, AssetMeta], fps: int = 25) -> None:
 
             fit_recording(line, planned)
         line["start_s"] = cursor / fps
-        _animation_timing(line, take, width <= height)
         cursor += frames
     plan["total_s"] = cursor / fps
+    _reserve_pauses(plan, voice)
     mix: dict[str, float] = {}
     for line in plan["lines"]:
+        _animation_timing(line, voice.get(line["id"]), width <= height)
         kind = line["visual"]["type"]
         mix[kind] = mix.get(kind, 0.) + line["est_sec"]
     plan["visual_mix"] = {key: round(seconds / plan["total_s"], 2) for key, seconds in mix.items()}
@@ -486,7 +593,8 @@ def _foley_offset(line: dict, duration: int, frame: int) -> int:
     return min(sec_to_ticks(.65), round(.32 * duration))
 
 
-def _score_arrangement(value: object, shots: dict[str, Clip], end: int) -> dict | None:
+def _score_arrangement(value: object, shots: dict[str, Clip], end: int, voices: list[Clip],
+                       assets: dict[str, AssetMeta]) -> dict | None:
     """Resolve musical hits against the assembled cut, after narration and frame rounding."""
     if not isinstance(value, dict):
         return None
@@ -496,17 +604,33 @@ def _score_arrangement(value: object, shots: dict[str, Clip], end: int) -> dict 
         if not isinstance(cue, dict):
             continue
         at = cue.get("at_s")
-        if "line" in cue:
+        after_voice = cue.get("anchor") == "voice_end"
+        if "line" in cue or after_voice:
             # Never move a deleted shot's cue to its neighbour via a stale at_s.
-            line = cue["line"]
+            line = cue.get("line")
             shot = shots.get(line) if isinstance(line, str) else None
             offset = cue.get("offset_s", 0)
-            if not shot or type(offset) not in (int, float) or not 0 <= offset < ticks_to_sec(shot.tl_dur):
+            if not shot:
+                continue
+            limit = end if after_voice else shot.tl_dur
+            if type(offset) not in (int, float) or not 0 <= offset < ticks_to_sec(limit):
                 continue
             delta = sec_to_ticks(offset)
-            if delta >= shot.tl_dur:
+            if delta >= limit:
                 continue
-            at = ticks_to_sec(shot.tl_start + delta)
+            origin = shot.tl_start
+            if after_voice:
+                # Use the assembled clip, including an L-cut or a reserved lead-in.
+                # Never guess the end from the script or fire under the next line.
+                clip = next((c for c in voices if c.id == f"vo_{line}"), None)
+                if not clip or clip.speed != 1 or not (active := _voice_activity(assets.get(clip.asset_id))):
+                    continue
+                if not clip.src_in < active[1] <= (clip.src_out or 0):
+                    continue
+                origin = clip.tl_start + active[1] - clip.src_in
+                if any(clip.tl_start < other.tl_start <= origin + delta for other in voices):
+                    continue
+            at = ticks_to_sec(origin + delta)
         if type(at) in (int, float) and 0 <= at < ticks_to_sec(end):
             resolved.append({**cue, "at_s": at})
     return normalize_arrangement({**value, "cues": resolved})
@@ -596,7 +720,7 @@ def score_timeline(tl: Timeline, assets: dict[str, AssetMeta], plan: dict, folde
             arrangement = data.get("arrangement") if isinstance(data, dict) else None
             meta = score_bed(ticks_to_sec(end), _sound_path(folder / "score.wav", user_music or {}), str(mood or ""),
                              beats=[ticks_to_sec(a) for a,_,_ in windows],
-                             arrangement=_score_arrangement(arrangement, shots, end))
+                             arrangement=_score_arrangement(arrangement, shots, end, voices, assets))
             _envelope(Path(meta.path), spans)
             meta.label = "程序配乐"
         if meta:

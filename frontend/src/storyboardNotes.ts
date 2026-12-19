@@ -89,7 +89,7 @@ export function storyboardNotes(p: Project, lines: Shot[]) {
     if (line && drawings.has(line) && visualChecks.has(code)) continue;
     if (
       replaced.has(line || "") &&
-      ["NO_SOURCE_AUDIO", "NEEDS_FOOTAGE"].includes(code)
+      ["NO_SOURCE_AUDIO", "NEEDS_FOOTAGE", "PROGRAM_REVIEW"].includes(code)
     )
       continue;
     if (code === "NEEDS_FOOTAGE" && p.productionIssue) {
@@ -101,6 +101,8 @@ export function storyboardNotes(p: Project, lines: Shot[]) {
             : "需要补入视频的镜头",
           line,
         );
+    } else if (code === "PROGRAM_REVIEW") {
+      add(detail && /[\u4e00-\u9fff]/.test(detail) ? detail : "这段程序动画仍需复核。", line);
     } else if (code === "STORY_QUESTION") {
       questions.add(detail);
     } else if (visualChecks.has(code)) {

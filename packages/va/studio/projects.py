@@ -312,7 +312,8 @@ def _board(run: Path, edits: list[dict], *, base=None) -> dict:
             card = cards.get(aid, {})
             if card.get("kind") not in ("image", "video"):
                 raise ValueError("请从当前项目选择已有的图片或视频。")
-            if line.pop("art_error", None):
+            if line.pop("art_error", None) or (
+                    v.get("template") == "illustration" and "program" in (v.get("params") or {})):
                 replaced_drawings.add(lid)
             if v.get("type") != "user" or aid != v.get("asset"):
                 v = line["visual"] = {"type": "user", "asset": aid}
@@ -417,7 +418,7 @@ def _board(run: Path, edits: list[dict], *, base=None) -> dict:
     if replaced_drawings:
         plan["issues"] = [issue for issue in plan.get("issues", [])
                           if issue.get("line") not in replaced_drawings
-                          or issue.get("code") not in ("NEEDS_FOOTAGE", "ART_REVIEW")]
+                          or issue.get("code") not in ("NEEDS_FOOTAGE", "ART_REVIEW", "PROGRAM_REVIEW")]
     return plan
 
 
@@ -1346,8 +1347,11 @@ class Workspace:
         if action == "redraw":
             plan = body.get("_board") or _redraw_plan(run, info, body)
             target = _fork(run)
+            last_attempt, attempt = (folder / "m3/drawing_attempt.json" for folder in (run, target))
             try:
                 save(target / "m3/plan.json", plan)
+                if last_attempt.is_file() and not last_attempt.is_symlink() and last_attempt.stat().st_size <= 4_000_000:
+                    shutil.copyfile(last_attempt, attempt)
                 self._command(p, "plan", target, "--reuse-plan", "--script-only", "--redraw", "--no-ai")
                 # A failed drawing is not a new version. Keep any successful
                 # shots in a partial retry and let the usual preflight block holes.
@@ -1357,6 +1361,13 @@ class Workspace:
                            for row in revised.get("lines", [])):
                     raise ValueError(_REDRAW_FAILED)
             except Exception as exc:
+                # Keep the latest study for the next artist, without replacing
+                # the current board or publishing a failed fork as a version.
+                if attempt.is_file() and not attempt.is_symlink():
+                    try:
+                        attempt.replace(last_attempt)
+                    except OSError:
+                        pass
                 shutil.rmtree(target, ignore_errors=True)
                 hint = str(exc).removesuffix(_JOB_LOG_HINT)
                 if not any(hint == message for _, message in _JOB_ERRORS):

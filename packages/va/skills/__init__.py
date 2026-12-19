@@ -25,6 +25,12 @@ def _read(name: str) -> dict[str, str]:
     return {key: value.strip() for key, value in zip(parts[1::2], parts[2::2])}
 
 
+@lru_cache(maxsize=1)
+def drawing_guide() -> str:
+    """Only the illustrator needs the bundled renderer contract and worked geometry."""
+    return files(__package__).joinpath("opendeo-motion", "references", "drawing.md").read_text(encoding="utf-8")
+
+
 def guidance(names, stage: str) -> str:
     if not names:
         return ""
@@ -46,7 +52,7 @@ _MEDIA = {
 }
 _NEED = re.compile(r"(?<![a-z])ai(?![a-z])|生成|生图|生视频|绘制|补(?!拍)|缺|没有可用|无可用|待制作")
 _NEGATIVE = re.compile(r"禁止|禁用|拒绝|避免|不要|不用|无需|不需|不得|不必|不想|不允许|不使用|不做|不加|"
-                       r"不(?=生成|补|生图|生视频)|无(?=标题|图表|动画|字卡)|去掉|取消|勿|别(?=用|加|做|生成|补)"
+                       r"不(?=生成|补|生图|生视频)|无(?=标题|图表|动画|字卡|字幕|文字)|去掉|取消|勿|别(?=用|加|做|生成|补)"
                        r"|\b(?:no|without)\s+")
 _ONLY_LOCAL = re.compile(r"(?<!不)(?<!并非)(?:只|仅)(?:用|使用|限|要|保留)(?:原片|原视频|原素材|本地|"
                          r"(?:我方?|用户|自己)?(?:已有|现有|给定|提供|上传|自有|原有)|文字|字卡|图表|排版)")
@@ -95,6 +101,7 @@ def generation_exclusions(brief: Brief) -> list[str]:
             if not negative and key != "avoid":
                 continue
             target = re.sub(r"\s+", "", _NEGATIVE.sub("", text)).strip("的")
+            target = re.sub(r"(?:和|或|及|、)(?:网络|网上|图库)素材$", "", target)
             if not re.match(r"^(?:再|新增|使用|用|任何|额外|进行)*(?:ai|生成|生图|生视频|补图)", target):
                 continue
             kinds = {kind for kind in ("ai_image", "ai_video") if _MEDIA[_KINDS[kind]].search(target)}
@@ -127,7 +134,9 @@ def choose(brief: Brief, direction: dict, *, allow_ai: bool = False,
     # A direct request for an alternative (e.g. 时间线 instead of 流程图)
     # can still use the same skill. Never let suggestions override a refusal.
     explicit = {"opendeo-sound"}
-    inferred = {"opendeo-type"} if documents_only else set()
+    # Absence of footage alone is no reason to pitch typography for a text-free cut.
+    no_type = any(re.search(r"字幕|文字|字卡|标题|题字", t) for t in excluded)
+    inferred = {"opendeo-type"} if documents_only and not no_type else set()
     if original_art:
         inferred.add("opendeo-motion")
     needs_visuals = documents_only
@@ -163,6 +172,8 @@ def review_skills(plan: dict, sourcing: dict, current: dict[str, str] | None = N
             kind = str(row.get("generator") or (row.get("visual") or {}).get("type") or row.get("type") or "")
         if key := _KINDS.get(kind.split(":")[0]):
             use.add(key)
+        if kind == "ai_image" and (row.get("overlay_action") or (row.get("visual") or {}).get("overlay_action")):
+            use.add("opendeo-motion")
         if kind in ("ai_image", "frame_still") and (row.get("headline") or (row.get("visual") or {}).get("headline")):
             use.add("opendeo-type")
     return [key for key in _NAMES if key in use]

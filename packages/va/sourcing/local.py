@@ -9,6 +9,7 @@ from collections import Counter
 
 from va.core.models import AssetMeta
 from va.media.probe import probe
+from va.sourcing import generated_picture, original_only
 
 
 def load_takes(manifest: Path | None, plan: dict, sound: bool) -> tuple[dict, dict[str, AssetMeta]]:
@@ -36,6 +37,8 @@ def load_takes(manifest: Path | None, plan: dict, sound: bool) -> tuple[dict, di
                 take.kind = "audio"
                 voice[lid] = take
             else:
+                if original_only(lines[lid].get("visual")) and generated_picture(entry):
+                    raise ValueError(f"{lid} 需要原件，不能替换成标有生成来源的画面。")
                 start = float(entry.get("in") or 0)
                 if (meta.kind not in ("video", "image") or not math.isfinite(start) or start < 0
                         or (start and start >= meta.duration_ticks / 90000)):
@@ -59,13 +62,23 @@ def picture_key(plan: dict, cards: list) -> str:
            any(isinstance(v,dict) and v.get("art_asset") for v in (ln.get("visual") or {}).get("fallbacks") or [])}
     if art:
         spec["graphic_camera"] = art
+    locked = [ln["id"] for ln in plan["lines"] if ln.get("locked_framing") is True]
+    if locked:
+        spec["locked_framing"] = locked
     timing = {ln["id"]: ln["animation_timing"] for ln in plan["lines"] if ln.get("animation_timing")}
     if timing:
         spec["animation_timing"] = timing
+    # Older caches could contain generated fallbacks even for a board
+    # that requested originals. Invalidate only boards with this restriction.
+    protected = [ln["id"] for ln in plan["lines"] if original_only(ln.get("visual"))]
+    if protected:
+        spec["original_only"] = protected
     if plan.get("no_stock"):
         spec["no_stock"] = True
     if plan.get("local_visuals"):
         spec["local_visuals"] = True
+    if plan.get("wordless_art") is True:
+        spec["wordless_art"] = True
     if plan.get("excluded_generation"):
         spec["excluded_generation"] = plan["excluded_generation"]
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
@@ -79,9 +92,13 @@ def reuse_pictures(saved: Path, key: str, inserts: dict) -> dict | None:
         lid = row["id"]
         if lid in inserts:
             replacement = {"id": lid, "type": row["type"], **inserts[lid]}
+            if original_only(row):
+                replacement["original_only"] = True
             row.clear()
             row.update(replacement)
-        elif row.get("path") and not Path(row["path"]).is_file():
+        if original_only(row) and generated_picture(row):
+            return None
+        if row.get("path") and not Path(row["path"]).is_file():
             return None
     report["summary"] = dict(Counter(row["status"] for row in report["lines"]))
     return report

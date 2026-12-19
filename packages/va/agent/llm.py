@@ -375,10 +375,15 @@ def image_part(path: str | Path, max_side: int = 1280) -> dict:
     from PIL import Image
 
     with Image.open(path) as img:
-        img = img.convert("RGB")
-        img.thumbnail((max_side, max_side))
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=80)
+        return frame_part(img, max_side)
+
+
+def frame_part(img, max_side: int = 1280) -> dict:
+    """Share the same fitted image with the artist and compositor, without a file path."""
+    img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
     data = base64.b64encode(buf.getvalue()).decode("ascii")
     return {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}}
 

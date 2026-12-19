@@ -216,6 +216,13 @@ def _review_model():
     return model
 
 
+def _sequence_model():
+    """Short, single-pass advisory read. Slow responses should not trigger resubmission."""
+    from va.agent.llm import OpenAICompatLLM
+
+    return OpenAICompatLLM.from_env(fast=True, max_tokens=3000, timeout=150, retries=0)
+
+
 def _cmd_plan(args) -> int:
     from va.agent.assemble import assemble
     from va.agent.llm import OpenAICompatLLM
@@ -289,11 +296,16 @@ def _cmd_plan(args) -> int:
     out = run / "m3"
     out.mkdir(exist_ok=True)
     saved_plan = out / "plan.json"
+    previous = None
     if args.reuse_plan:
         if not saved_plan.is_file():
             print(f"Missing plan: {saved_plan}", file=sys.stderr)
             return 2
         plan = json.loads(saved_plan.read_text(encoding="utf-8"))
+        if not args.no_review and not args.script_only:
+            from va.agent.review import load_previous_review
+
+            previous = load_previous_review(out)
         if plan.get("direction_id") and plan["direction_id"] != want:
             print("Saved plan belongs to another direction. Generate a new plan.", file=sys.stderr)
             return 2
@@ -301,14 +313,36 @@ def _cmd_plan(args) -> int:
             # Repaint only the empty shots on the fork. Never run sourcing, TTS
             # or the director here, even when the project permits paid video.
             from va.agent import illustration
-            from va.agent.planner import story_question
+            from va.agent.planner import art_direction, story_question
 
             if (story_question(plan) or not illustration.allowed(brief)
                     or not any(illustration.can_redraw(row) for row in plan.get("lines", []))):
                 print("请先确认当前需要重画的镜头。", file=sys.stderr)
                 return 2
             artist = OpenAICompatLLM.from_env(fast=True, max_tokens=24000, timeout=300, retries=1)
-            if not illustration.redraw(artist, plan, frame_size(brief, direction), fixed_camera=illustration.fixed_camera(brief)):
+            lead = (OpenAICompatLLM.from_env(max_tokens=24000, timeout=480, retries=0)
+                    if any((r["visual"].get("illustration") or {}).get("method") == "program"
+                           for r in plan["lines"] if illustration.can_redraw(r)) else artist)
+            # A failed redraw is diagnostic data, never a replacement for the
+            # user's saved plan. The artist also checks the exact brief hash.
+            attempt_file = out / "drawing_attempt.json"
+            if attempt_file.is_file() and not attempt_file.is_symlink() and attempt_file.stat().st_size <= 4_000_000:
+                try:
+                    attempts = json.loads(attempt_file.read_text("utf-8")).get("art_studies", [])
+                    for study in attempts:
+                        if (isinstance(study, dict) and study.get("status") == "unfinished"
+                                and study.get("brief_sha256") and (study.get("candidate") or study.get("still"))
+                                and study not in plan.get("art_studies", [])):
+                            plan.setdefault("art_studies", []).append(study)
+                except (ValueError, TypeError, AttributeError, OSError):
+                    pass
+            previous_studies = len(plan.get("art_studies", []))
+            if not illustration.redraw(artist, plan, frame_size(brief, direction),
+                                       program_llm=lead, direction=art_direction(brief, direction),
+                                       fixed_camera=illustration.fixed_camera(brief)):
+                attempts = plan.get("art_studies", [])[previous_studies:]
+                if attempts:
+                    _write_json(out / "drawing_attempt.json", {"art_studies": attempts})
                 print("重画动画失败。", file=sys.stderr)
                 return 2
             _write_json(saved_plan, plan)
@@ -320,13 +354,20 @@ def _cmd_plan(args) -> int:
         llm = OpenAICompatLLM.from_env(max_tokens=40000, timeout=900)
         estimate_first = args.script_only and args.estimate_first
         plan = make_plan(llm, direction, brief, cards, allow_ai=args.allow_paid, directed=True,
-                         sequence_llm=OpenAICompatLLM.from_env(fast=True, max_tokens=3000, timeout=75, retries=0),
+                         sequence_llm=_sequence_model(),
                          art_llm=OpenAICompatLLM.from_env(fast=True, max_tokens=24000, timeout=300, retries=1),
                          max_ai_usd=None if estimate_first else args.max_ai_usd,
                          max_ai_cny=None if estimate_first else args.max_ai_cny)
     if not plan.get("lines"):
         print("Empty plan", file=sys.stderr)
         return 2
+    if args.reuse_plan:
+        # The locked user request may have changed since the board was drawn.
+        from va.agent.illustration import wordless_original
+
+        plan.pop("wordless_art", None)
+        if not cards and wordless_original(brief):
+            plan["wordless_art"] = True
     plan["direction_id"] = want
     size = frame_size(brief, direction)
     plan["frame_size"] = list(size)
@@ -412,8 +453,13 @@ def _cmd_plan(args) -> int:
         if not args.offline:
             fast = OpenAICompatLLM.from_env(fast=True, max_tokens=8000)
         paid = _visual_provider(args)
+        art_options = {}
+        if paid and any(r["visual"].get("overlay_method") for r in plan["lines"]):
+            art_options["program_llm"] = OpenAICompatLLM.from_env(max_tokens=24000, timeout=480, retries=0)
+            if args.reuse_plan:
+                art_options["retry_picture_key"] = key
         sourcing = fill(plan, out / "sourced", llm=fast, allow_paid=args.allow_paid, minimax=paid,
-                        user_images=user_images, inserts=inserts, offline=args.offline)
+                        user_images=user_images, inserts=inserts, offline=args.offline, **art_options)
         sourcing["picture_key"] = key
     _write_json(saved, sourcing)
     print("sourcing:", sourcing["summary"])
@@ -456,7 +502,7 @@ def _cmd_plan(args) -> int:
             refill = None  # an explicit reuse must never start another search or generation
         activity.step("review")
         rv = review(vision, plan, sourcing, tl, assets, Renderer(work_root=out / "work"), out / "review",
-                    fill_line=refill, max_turns=args.review_turns,
+                    fill_line=refill, max_turns=args.review_turns, previous_review=previous,
                     scope={ln["id"] for ln in plan["lines"]} - set(inserts) if inserts else None,
                     brief={k: {"value": f.value, "locked": f.locked} for k, f in brief.fields.items()})
         tl, assets = rv.timeline, rv.assets
@@ -486,18 +532,22 @@ def _cmd_plan(args) -> int:
 
 def _apply_generation_limits(plan, brief) -> None:
     """Older saved boards predate per-medium limits. Keep all existing exclusions."""
+    from va.agent.illustration import fixed_camera
     from va.skills import generation_exclusions
 
     kinds = set(plan.get("excluded_generation") or []) | set(generation_exclusions(brief))
     if kinds:
         plan["excluded_generation"] = sorted(kinds)
+    for row in plan.get("lines", []):
+        if (row.get("visual") or {}).get("overlay_method") == "cutout" and fixed_camera(brief):
+            row["locked_framing"] = True
 
 
 def _cmd_revise(args) -> int:
     from functools import partial
 
     from va.agent.llm import OpenAICompatLLM
-    from va.agent.review import review
+    from va.agent.review import load_previous_review, review
     from va.core.brief import Question
     from va.revise import build_task, next_round, update_questions, with_decisions
     from va.agent.finishing import credit_lines
@@ -552,6 +602,7 @@ def _cmd_revise(args) -> int:
     replied = {d["question"] for d in decisions}
     rv = review(_review_model(), plan, sourcing, tl, assets,
                 Renderer(work_root=m3 / "work"), rnd, fill_line=refill, max_turns=args.turns, task=task, scope=scope,
+                previous_review=load_previous_review(m3),
                 pending_questions=[q for q in questions if q.status == "open" and q.id not in replied],
                 brief=_brief_view(Path(args.run_dir)))
     if paid is not None:
@@ -612,7 +663,7 @@ def _write_review_status(out: Path, rv) -> str:
     summary = _review_summary(rv.summary)
     (out / "review.json").write_text(json.dumps({
         "status": rv.status, "summary": summary, "turns": rv.turns, "ops_calls": rv.ops_calls,
-        "resourced": rv.resourced}, ensure_ascii=False, indent=2), encoding="utf-8")
+        "resourced": rv.resourced, **getattr(rv, "review_state", {})}, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
 
 

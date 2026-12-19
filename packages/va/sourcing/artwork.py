@@ -375,9 +375,9 @@ def _grain(size, theme):
     return plate.convert("RGB")
 
 
-def draw(f, p, a):
-    """Paint a prepared artwork on a motion.Frame, without a title or labels."""
-    width, height = f.img.size
+def projection(size, a, p):
+    """Use exactly the same camera for composition, proofs and final pixels."""
+    width, height = size
     view = a.get("camera", (500, 500, 1))
     if "camera_end" in a:
         t = min(1., max(0., p))
@@ -386,13 +386,28 @@ def draw(f, p, a):
     cx, cy, zoom = view
     k = min(width, height*.8)*zoom/1000
     origin = (width*.5-cx*k, height*.4-cy*k)
-    f.img.paste(a["bg"], (0, 0, width, height))
+    return origin, k
+
+
+def viewport(size, a, p):
+    """World-space left, top, right, safe bottom, full bottom."""
+    w, h = size
+    (x, y), k = projection(size, a, p)
+    return tuple(round(v/k) for v in (-x, -y, w-x, .8*h-y, h-y))
+
+
+def draw(f, p, a, *, foreground=False):
+    """Draw over a trusted fixed plate only when supplied by the caller."""
+    origin, k = projection(f.img.size, a, p)
+    if not foreground:
+        f.img.paste(a["bg"], (0, 0, *f.img.size))
     for layer in a["layers"]:
         _paint_layer(f.img, layer, p, origin, k)
-    f.img.paste(ImageChops.add(f.img, _grain(f.img.size, f.st.theme), offset=-128))
+    if not foreground:
+        f.img.paste(ImageChops.add(f.img, _grain(f.img.size, f.st.theme), offset=-128))
 
 
-def preview(spec: dict, size=(960, 540), p=.5):
+def preview(spec: dict, size=(960, 540), p=.5, *, plate=None):
     """Small antialiased inspection frame. The caller adds any disclosure."""
     from va.sourcing.motion import STYLE, Frame
 
@@ -404,6 +419,8 @@ def preview(spec: dict, size=(960, 540), p=.5):
     p = _num(p, 0, 1)
     checked = prepare(spec)
     ss = 2 if w*h <= 2097152 else 1
-    frame = Frame(Image.new("RGB", (w*ss, h*ss)), STYLE)
-    draw(frame, p, checked)
+    canvas = (w*ss, h*ss)
+    base = plate.resize(canvas) if plate is not None else Image.new("RGB", canvas)
+    frame = Frame(base, STYLE)
+    draw(frame, p, checked, foreground=plate is not None)
     return frame.img.resize(size, Image.Resampling.LANCZOS) if ss > 1 else frame.img

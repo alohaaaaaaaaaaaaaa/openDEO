@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from va.core.models import Clip, Cutaway, Fps, Timeline
 from va.core.time import frames_to_ticks
+from va.sourcing import original_only
 
 
 def _aligned(spec: dict, field: str, fps: Fps) -> int:
@@ -61,6 +62,8 @@ def attach_cutaways(tl: Timeline, plan: dict) -> None:
                 try:
                     if not clip:
                         raise ValueError("no adopted picture for this line")
+                    if original_only(line.get("visual")):
+                        raise ValueError("本镜要求保留原件，跳过遮盖原件的插镜。")
                     clip.cutaways.append(_parse(spec, clip, earlier, tl.format.fps))
                 except ValueError as exc:
                     issues.append({"line": lid, "code": "BAD_CUTAWAY", "detail": f"cutaways[{index}]: {exc}"})

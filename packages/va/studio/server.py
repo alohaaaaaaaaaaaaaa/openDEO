@@ -161,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
             if match := re.fullmatch(r"/api/([a-f0-9]{12})/board/([0-9]{3,18})/([a-zA-Z0-9_-]{1,128})\.jpg", path):
                 from va.studio.board_still import board_still
 
-                jpeg = board_still(ws, *match.groups())
+                jpeg = board_still(ws, *match.groups(), study=parse_qs(req.query).get("study") == ["1"])
                 if jpeg is None:
                     return self.send_error(404)
                 self._headers(200, "image/jpeg", len(jpeg))

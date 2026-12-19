@@ -57,7 +57,7 @@ def _draw(visual: dict, seconds: float, size: tuple[int, int]) -> Image.Image | 
 
 
 @lru_cache(maxsize=64)
-def _render(path: Path, stamp: tuple[int, int, int], shot: str) -> bytes | None:
+def _render(path: Path, stamp: tuple[int, int, int], shot: str, study: bool = False) -> bytes | None:
     # The file identity and timestamp invalidate a cached JPEG when a plan changes.
     plan = load(path)
     line = next((row for row in plan["lines"] if row.get("id") == shot), None)
@@ -69,8 +69,24 @@ def _render(path: Path, stamp: tuple[int, int, int], shot: str) -> bytes | None:
     seconds = float(line.get("est_sec", 4))
     if not math.isfinite(seconds) or seconds <= 0:
         return None
-    size = (round(480 * w / max(w, h)), round(480 * h / max(w, h)))
-    image = _draw(line["visual"], seconds, (size[0] * 2, size[1] * 2))
+    visual = {**line["visual"], "_wordless_art": plan.get("wordless_art") is True}
+    if study:
+        from va.agent.illustration import can_redraw
+        from va.sourcing import paint_process
+
+        if not (can_redraw(line) or (visual.get("type") == "animation"
+                and visual.get("template") == "illustration" and "program" in visual.get("params", {}))):
+            return None
+        result = next((s for s in reversed(plan.get("art_studies", [])) if shot in s["shots"]), None)
+        if not result:
+            return None
+        # Recreate the same group pose and raster used by the visual reviewer.
+        size = tuple(max(1, round(1056 * n / max(w, h))) for n in (w, h))
+        image = paint_process.still({"program": result.get("still") or result.get("candidate"),
+                                     "shot": 1, "shots": len(result["shots"])}, size, .5)
+    else:
+        size = (round(480 * w / max(w, h)), round(480 * h / max(w, h)))
+        image = _draw(visual, seconds, (size[0] * 2, size[1] * 2))
     if image is None:
         return None
     output = io.BytesIO()
@@ -78,7 +94,7 @@ def _render(path: Path, stamp: tuple[int, int, int], shot: str) -> bytes | None:
     return output.getvalue()
 
 
-def board_still(ws: Workspace, pid: str, run: str, shot: str) -> bytes | None:
+def board_still(ws: Workspace, pid: str, run: str, shot: str, *, study: bool = False) -> bytes | None:
     try:
         project = ws.project(pid)
         if load(project / "project.json")["run"] != run:
@@ -90,7 +106,7 @@ def board_still(ws: Workspace, pid: str, run: str, shot: str) -> bytes | None:
         if stat.st_size > 16 * 1024 * 1024:
             return None
         with _SLOTS:
-            return _render(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size), shot)
+            return _render(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size), shot, study)
     except (OSError, ValueError, LookupError, ArithmeticError, AttributeError, TypeError, RuntimeError):
         # An incomplete draft or an unsupported graphic should not block editing.
         return None

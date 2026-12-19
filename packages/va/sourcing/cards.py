@@ -106,6 +106,13 @@ def quote_card(original: str, out: Path, translation: str | None = None, source:
 
 
 def source_chip(text: str, out: Path, size: tuple[int, int] = (1920, 1080), corner: str = "top-left") -> Path:
+    img = chip_image(text, size, corner)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+    return out
+
+
+def chip_image(text: str, size: tuple[int, int], corner: str = "top-left") -> Image.Image:
     """Two lines at most, away from the subtitle area. Keep the licence suffix."""
     w, h = size
     img = Image.new("RGBA", size, (0, 0, 0, 0))
@@ -135,9 +142,7 @@ def source_chip(text: str, out: Path, size: tuple[int, int] = (1920, 1080), corn
         for i, line in enumerate(rows):
             d.text((x + pad, y + pad // 2 + (i + .5) * step), line,
                    font=font, anchor="lm", fill=(242, 243, 237, 246))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out)
-    return out
+    return img
 
 
 __all__ = ["DARK", "LIGHT", "Theme", "quote_card", "render_type", "source_chip", "text_card"]

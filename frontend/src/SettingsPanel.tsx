@@ -186,9 +186,7 @@ export function SettingsPanel({
         ? "用于识别说话内容、配音和生成画面。两家平台分别计费。"
         : "只用其他平台策划时可留空。配音和生成画面需要这把密钥。";
     if (!home) return undefined;
-    return mediaStored && !mediaKey
-      ? "openDEO 免费开源。AI 服务由 MiniMax 按用量计费。"
-      : "只需一把密钥就能编剧、配音和生成画面。\nopenDEO 免费开源，AI 服务由 MiniMax 按用量计费。";
+    return "openDEO 免费开源，AI 服务由 MiniMax 按用量计费。";
   }
   function dismiss() {
     if (changing) return;

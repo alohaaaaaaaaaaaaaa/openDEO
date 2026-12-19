@@ -18,21 +18,92 @@ on error number -128
     return ""
 end try
 """
-_WINDOWS_PICKER = """
+# Windows PowerShell 5.1 uses .NET Framework's legacy tree picker. Explorer's
+# FOS_PICKFOLDERS accepts the open directory when no child folder is selected.
+_WINDOWS_DIALOG = """
 $ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class OpenDeoFolderPicker
+{
+    [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
+    class FileOpenDialog { }
+
+    // Keep the native vtable order through GetResult, including unused slots.
+    [ComImport, Guid("D57C7288-D4AD-4768-BE02-9D969532D960"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFileOpenDialog
+    {
+        [PreserveSig] int Show(IntPtr owner);
+        void SetFileTypes(uint count, IntPtr types);
+        void SetFileTypeIndex(uint index);
+        void GetFileTypeIndex(out uint index);
+        void Advise(IntPtr events, out uint cookie);
+        void Unadvise(uint cookie);
+        void SetOptions(uint options);
+        void GetOptions(out uint options);
+        void SetDefaultFolder(IShellItem folder);
+        void SetFolder(IShellItem folder);
+        void GetFolder(out IShellItem folder);
+        void GetCurrentSelection(out IShellItem item);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+        void GetResult(out IShellItem item);
+    }
+
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        void BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr value);
+        void GetParent(out IShellItem parent);
+        void GetDisplayName(uint format, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+    }
+
+    public static string Choose(IntPtr owner, string title, string button)
+    {
+        const uint FOS_PICKFOLDERS = 0x20, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800;
+        const uint SIGDN_FILESYSPATH = 0x80058000;
+        const int CANCELLED = unchecked((int)0x800704C7);
+        var dialog = (IFileOpenDialog)new FileOpenDialog();
+        IShellItem item = null;
+        try {
+            uint options;
+            dialog.GetOptions(out options);
+            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            dialog.SetTitle(title);
+            dialog.SetOkButtonLabel(button);
+            int result = dialog.Show(owner);
+            if (result == CANCELLED) return null;
+            Marshal.ThrowExceptionForHR(result);
+            dialog.GetResult(out item);
+            string path;
+            item.GetDisplayName(SIGDN_FILESYSPATH, out path);
+            return path;
+        } finally {
+            if (item != null) Marshal.ReleaseComObject(item);
+            Marshal.ReleaseComObject(dialog);
+        }
+    }
+}
+'@
+"""
+_WINDOWS_PICKER = _WINDOWS_DIALOG + """
 Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [System.Windows.Forms.Application]::EnableVisualStyles()
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 $owner = New-Object System.Windows.Forms.Form
 try {
     $owner.TopMost = $true
-    $dialog.Description = '为新项目选择保存位置'
-    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
-        [Console]::Write($dialog.SelectedPath)
-    }
+    $title = '为新项目选择保存位置（进入目标文件夹后直接点「选择文件夹」）'
+    $selected = [OpenDeoFolderPicker]::Choose($owner.Handle, $title, '选择文件夹')
+    if ($selected) { [Console]::Write($selected) }
 } finally {
-    $dialog.Dispose()
     $owner.Dispose()
 }
 """

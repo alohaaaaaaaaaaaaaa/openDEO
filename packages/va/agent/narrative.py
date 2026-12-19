@@ -1,4 +1,4 @@
-"""Draft the spoken explanation before splitting it into scenes."""
+"""Shape the writing pass around the medium, then check the audible edit."""
 
 from __future__ import annotations
 
@@ -7,21 +7,49 @@ import re
 
 
 WRITING = """
-原创解说先写 spoken.script。想象给一个看不到屏幕的人发一条语音，他只听得到这段话。
-面向新手，从他熟悉的一件小事讲起。等他好奇“怎么会这样”，就在这里点出选题，用日常的话把原因讲透。
-教人制作时，要说清动手的人具体做了什么、为什么有效，再拿同一件事试一遍。只讲成品会做什么，听众仍然不知道怎么做出来，就要重写。让听众知道这回究竟有何不同，保留真实的不确定性。
-连读一遍。哪里还会追问“谁做的”“这个数指什么”“后来呢”，就把那句讲明白。顺着这段话的转折分配画面。
-按指定受众说话，面向专业同行时保留术语、深度和条件。指定原稿照原稿读，省略 spoken。只用原声或无旁白时省略 spoken，各段 narration 留空。
+原创解说先写 spoken.script。按受众和所问的问题选解释路径。讲现象时把观察与推断连起来，讲原理时写清起作用的条件，讲做法时让人知道改哪一步、为什么、怎么验证。已有专业背景时可直接讲关键差异、边界或推导。
+把解说连读一次。指代、数字的对象和比较口径听得明白吗？依赖画面才能知道的动作写在对应段落，别把示意当实测。指定原稿照原稿读，省略 spoken。只用原声或无旁白时省略 spoken，各段 narration 留空。
 """
+
+
+def writing_notes(mode: str, seconds: float) -> str:
+    """Apply the same narration decision before scripting as before speech synthesis."""
+    if mode == "off":
+        return ("\n本片无旁白。每段 narration 留空，省略 spoken。先排真正能听见或看见的内容。"
+                "检查没有解说时，观众凭什么注意到下一个细节。用原声就按时间码写进 material。"
+                "纯视觉作品把构图、运动、静止和节奏写进段落，别用满屏字幕替代解说。\n")
+    lead = ("用户已明确要旁白，请交付可以直接录制的完整台词。"
+            if mode == "on" else "依据用户和所选方向决定是否需要旁白。留给原声、音乐或静默的段落不写口播。")
+    return (f"\n{lead}若写中文口播，按片长粗估最多约 {max(1, int(seconds * 3.2))} 字，"
+            "数字按念法估时，其他语言按实际语速。留白与同期声要另留时间，不用写满。"
+            "先把所有要念的话当作一篇连续稿来写，再按自然停连分到各段 narration。"
+            "连起来应当就是原稿，别把同一句在段首和段尾各说一遍。"
+            "有意的反复、歌词、原文、韵律与指定句式按要求保留。\n")
+
+
+def prepare_story(story: dict, mode: str) -> str:
+    """Clear unwanted voice copy in place and prepare the director's handoff."""
+    if mode == "off":
+        story.pop("spoken", None)
+        for beat in story["beats"]:
+            if isinstance(beat, dict) and "narration" in beat:
+                beat["narration"] = ""
+        return "\n不写旁白。按原声、音乐、动作或画面已有的节奏落剪点，保留指定字幕。\n"
+    if mode != "on" and not spoken_script(story):
+        return ""
+    return ("\n先把各段 narration 当作一份连续台词。保留原稿里能听出作者个性的字眼、"
+            "话头、必要限定和情绪转折。每剪一镜不必重新开口。把配音分到各镜后再连读一遍，"
+            "检查人称是否变了，铺垫和回应能否接上，最重要的一句是否还听得到。"
+            "不要把原话藏在画面说明或改写成标题。若指定照读，逐字保留，按原稿重新分配时间。\n")
 
 
 def writer_format(base: str) -> str:
     """Keep the shared story schema, but have the model write the read first."""
     intro, _, schema = base.rpartition("\n{")
     shape = json.loads("{" + schema)
-    spoken = {"script": "从头讲到尾的一段口语，能单独听懂",
+    spoken = {"script": "从头讲到尾的口语稿，按理解难度自然分句",
               "topic": "这段话里实际讲到的选题名称",
-              "change": "从原话中摘出听众能听懂变化原因和结果的一句"}
+              "change": "从稿中连续摘出最能解释关键联系的短句，可跨句，不要为了摘录把整段推理塞进一句"}
     shape["beats"][0]["narration"] = "依次截取 script 或指定原稿中本段的原话，连起来还原全文。没有旁白就留空"
     return intro + "\n" + json.dumps({"spoken": spoken, **shape}, ensure_ascii=False, indent=2)
 
@@ -64,10 +92,8 @@ def edit_guidance(story: dict, subject: str = "") -> str:
         return ""
     read = "spoken.script" if _draft(story) else json.dumps(script, ensure_ascii=False)
     topic = f"「{subject}」" if subject else "选题"
-    return (f"\n先连读解说稿 {read}。按说话的停顿选剪点，超时先减支线，保留整句和必要限定。"
-            f"把{topic}讲在事情起变化的那一刻。画面跟着动作走，示意只演出看不见的那一步。"
-            "最后单听各镜的 narration，能听出来谁想做什么、原因在哪、这件事后来怎么样了吗？"
-            "漏掉的意思补回口语里。指定的专业深度、原稿、原声和无旁白要求优先。\n")
+    return (f"\n先连读解说稿 {read}。核对听众能否把{topic}和本片实际讲到的现象、做法或结论联系起来。"
+            "保留解释成立的条件，指定的专业深度、原稿、原声和无旁白要求优先。\n")
 
 
 def _words(value: str) -> str:
@@ -110,7 +136,7 @@ def lost_explanation(story: dict, lines: list[dict], subject: str = "") -> list[
         # flag a wholesale disappearance, not a slightly shorter take.
         pairs = {key[i:i + 2] for i in range(len(key) - 1)}
         if sum(pair in text for pair in pairs) < len(pairs) * .28:
-            missing.append("剪掉了编剧写清原因的一句「" + change.strip()[:64] + "」")
+            missing.append("剪掉了编剧说明关键联系的原话「" + change.strip()[:64] + "」")
     if not missing:
         return []
     return [{"line": None, "code": "LOST_EXPLANATION",

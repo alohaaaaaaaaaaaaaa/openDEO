@@ -47,6 +47,13 @@ export interface Shot {
 export type Plan = {
   title: string;
   lines: Shot[];
+  art_studies?: {
+    shots: string[];
+    status: string;
+    still?: string;
+    candidate?: string;
+    passes: { stage: string; observed?: string; fix?: string }[];
+  }[];
   frame_size?: number[];
   music?: { enabled?: boolean };
   issues?: {

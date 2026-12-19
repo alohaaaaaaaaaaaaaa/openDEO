@@ -10,7 +10,10 @@ Pure data, no IO. Edit the table, not the prompts.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
+from va.core.brief import Brief
 
 
 @dataclass(frozen=True)
@@ -31,10 +34,10 @@ PLAYBOOKS: tuple[Playbook, ...] = (
         label="调查 / 纪实 / 新闻",
         match=("调查", "纪实", "纪录", "新闻", "揭秘", "事件", "非虚构", "真实故事", "真人真事", "investig", "document"),
         rigor="strict",
-        facts="涉及真实人物、公司和事件。旁白里的事实要有出处。用素材中可查到的原句或记录。缺少来源时将待核实内容列入问题，先从旁白删去。不渲染阴谋，不把可能说成已发生。",
-        enrich="主动从现有记录核对时间、关键引语、各方回应和后续结果。缺口列为待查，不假装已上网核实。",
-        creative="按新闻、观察或人物故事的不同需求选结构。用真事引发思考时，先让观众看到具体选择和代价，让后续证据改变对同一件事的看法。结尾可把判断留给观众，不替当事人编动机。",
-        visuals="用户素材、检索的 CC 资料图和新闻截图（带来源角标）、文件特写、引语卡、示意动画或 3D 重建（标注\"示意\"）。不用 AI 生成真实人物。",
+        facts="旁白里的事实要有出处。区分亲历、转述、公开记录与作者推断。同一消息多次转载只算一个来源。保留重要分歧，缺口列为待查，不编动机。",
+        enrich="主动核对时间、地点、对象、原话上下文与后续进展。区分记录时间与发布时间、引用与原始材料。未检索就不声称已查。",
+        creative="观察纪实尊重现场节奏。挑一句人物原话时留住能改变其含义的追问和后半句。调查片若承诺回答问题，写出什么材料使原先的解释需要调整，哪条记录能区分不同解释。结论与仍未知的细节分别说清。",
+        visuals="保留原件的出处和语境。演示、重建和拟音须与现场记录区分，不暗示未经核实的原因或身份。不用 AI 生成真实人物。",
     ),
     Playbook(
         key="explainer",
@@ -55,20 +58,20 @@ PLAYBOOKS: tuple[Playbook, ...] = (
         label="故事 / 趣事 / 段子",
         match=("故事", "趣事", "段子", "搞笑", "幽默", "剧情", "短剧", "story", "fun"),
         rigor="light",
-        facts="以好看为先。可以加工、演绎、补全细节和对白，不需要逐句找出处。只有当片子明确说\"这是真事\"时，核心事件别和公开事实冲突；涉及真实的人，不要编会伤害对方的事。",
-        enrich="主动补充：情节转折、人物动机、细节、笑点、结尾反转；可以检索相关的真实背景让故事更立体。",
-        creative="自由发挥：可以重新安排顺序、虚构对白和场景、夸张表现。",
-        visuals="用户素材为主；AI 生成画面、插画、动画都可以大胆用来补情节，标注\"AI 生成\"即可。",
+        facts="按约定的虚构范围加工情节、细节和对白。涉及真人真事时保留事实边界，不把编出的对白当作原话。",
+        enrich="主动找出人物想要什么、谁还不知道哪件事、什么细节会在后面起作用。按喜剧、悬念或日常戏的需要选择铺垫。",
+        creative="试着从角色当下想要什么来写一句话或一个行动。遮住人名，能凭选择和说话方式分辨他们吗？误会可以让观众先知道一点，也能让观众最后才明白。给包袱留反应，感情戏可以让沉默传意。尊重指定结局，不强加反转。",
+        visuals="选观众此刻该跟随的视角。角色和空间要接得上。可按授权用表演、插画或标明性质的生成画面补情节。",
     ),
     Playbook(
         key="vlog",
         label="Vlog / 旅行 / 生活记录",
         match=("vlog", "旅行", "旅游", "生活", "日常", "记录", "风光", "游记", "travel", "daily"),
         rigor="none",
-        facts="不需要证据。地点、日期这类信息有就用，没有就不写，或者用轻松的方式带过；不用为此卡住，也不用为此提问。",
-        enrich="主动补充：氛围、情绪、地点的小知识或传说（可检索）、背景音乐、环境声、转场，让片子有感觉；照片太少时可以找同地点的 CC 空镜补画面。",
-        creative="以情绪和节奏为主：配乐卡点、第一人称旁白或纯音乐都行，可以写得感性。",
-        visuals="用户素材为主；可以加检索的同地点空镜、动态效果（推拉、视差）、手写字、贴纸；用 AI 补画面时不能让人误以为是用户拍的。",
+        facts="保留真实记录的时间、地点和人物关系。缺少日期或地点可以省略。不要虚构作者经历和感受。",
+        enrich="主动找出素材中特别的表情、声响、光线或日常小事。保留让人认得出拍摄者的个人视角。",
+        creative="按体验组织段落。可以顺着一段环境声慢慢看，也可以按音乐乐句跳剪。第一人称旁白只写有依据的经历。原声或相册能传达感受时允许全程无解说。",
+        visuals="以用户素材为主，保留珍贵瞬间与有意的定格。补入其他来源时交代性质，避免把别处的画面剪成亲历。",
     ),
     Playbook(
         key="commercial",
@@ -76,8 +79,8 @@ PLAYBOOKS: tuple[Playbook, ...] = (
         match=("宣传", "带货", "产品", "广告", "推广", "品牌", "promo", "product", "ad"),
         rigor="light",
         facts="产品参数、价格、功效按用户给的资料说，不夸大、不编造功效（这涉及广告法）；用户资料里的禁区必须遵守。场景和情绪可以自由演绎。",
-        enrich="主动补充：用户痛点场景、使用画面、卖点的直观演示方式、行动号召。",
-        creative="可以演情景剧、用对比、用夸张手法表现卖点。",
+        enrich="主动找出目标受众在乎的体验与能展示它的场景。核对品牌规范、上屏文字和需要观众采取的行动。",
+        creative="品牌片可以靠声音与造型建立辨识度。功能演示从受众实际使用时在意的细节出发，让人看到可验证的差别，保留使用条件。避免用一串好评形容词替观众做判断。按投放目标决定是否需要行动号召。",
         visuals="产品素材为主；没有素材时可用 AI 生成场景画面（要标注，且不能把 AI 画的产品冒充真实产品外观），或文字卡、动效。",
     ),
     Playbook(
@@ -86,13 +89,23 @@ PLAYBOOKS: tuple[Playbook, ...] = (
         match=("观点", "评论", "情感", "随笔", "思考", "态度", "opinion", "essay"),
         rigor="light",
         facts="观点可以鲜明。拿来支撑观点的事实和数据要真实，可以检索补充；明显是个人看法的不需要出处。",
-        enrich="主动补充：支撑观点的例子、数据、名人名言（要真实）、反方观点。",
-        creative="可以有强烈的个人风格和情绪。",
+        enrich="主动寻找能把想法说具体的细节。讨论争议时准确呈现对方主张，私人感受不必凑正反两面。",
+        creative="保留作者的语气和立场。说理时找出从事实走到判断所依赖的那一步，回应真正有分量的质疑。抒情时可以让一个意象反复出现，让语意随上下文改变。按原作决定需要明确落点还是留白。",
         visuals="用户素材、检索资料图、文字卡、AI 生成的氛围画面（标注）。",
+    ),
+    Playbook(
+        key="general",
+        label="其他 / 混合形式",
+        match=(),
+        rigor="light",
+        facts="按内容区分真实记录、创作表达和个人感受。真实陈述须有依据。尊重原作、素材授权和已确认的限制。",
+        enrich="主动识别这条片子最重要的观看或聆听体验。从现有素材里找能实现它的部分，缺少必要内容才提出补充。",
+        creative="保留用户给出的形式。音乐、表演、画面、原声或文字都可以主导剪辑。按作品决定是否需要情节、解说、论证或结论，允许重复、静止、跳切和开放收尾。",
+        visuals="依照主体、节奏和画幅选择合适的素材与剪点。混合形式可分段采用不同拍法，保留有意的风格变化。",
     ),
 )
 
-DEFAULT_KEY = "explainer"
+DEFAULT_KEY = "general"
 
 
 KEYS = tuple(b.key for b in PLAYBOOKS)
@@ -115,14 +128,30 @@ def pick(genre: str | None, purpose: str | None = None, key: str | None = None) 
         if not text:
             continue
         for book in PLAYBOOKS:
-            if any(m.lower() in text for m in book.match):
+            if any(_matches(text, m.lower()) for m in book.match):
                 return book
     return next(b for b in PLAYBOOKS if b.key == DEFAULT_KEY)
 
 
-def _lead(text: str | None) -> str:
-    import re
+def _matches(text: str, term: str) -> bool:
+    # Short English labels such as "ad" should not match inside other words.
+    if term.isascii() and len(term) <= 3:
+        return bool(re.search(r"(?<![a-z])" + re.escape(term) + r"(?![a-z])", text))
+    return term in text
 
+
+def for_brief(brief: Brief, understanding: dict | None = None) -> Playbook:
+    """Use the same genre precedence for research, direction and the actual cut."""
+    hints = understanding or {}
+    genre, code = brief.fields.get("genre"), brief.fields.get("genre_key")
+    key = brief.get("genre_key") or hints.get("genre_key")
+    if genre and genre.locked and not (code and code.locked):
+        key = None
+    return pick(str(brief.get("genre") or hints.get("likely_genre") or ""),
+                str(brief.get("purpose") or ""), key=key if isinstance(key, str) else None)
+
+
+def _lead(text: str | None) -> str:
     return re.split(r"[；;，,。（(]", (text or "").lower(), maxsplit=1)[0].strip()
 
 
@@ -142,5 +171,5 @@ def overview() -> str:
     for b in PLAYBOOKS:
         lines.append(f"- {b.label}（{b.key}）：事实要求「{b.rigor}」。{b.facts}")
     lines.append("叙事手法和事实要求分开判断。用故事讲述真实事件仍选纪实，用故事解释原理仍选科普。"
-                 "虚构、趣事或剧情才优先选 story。表达方式由具体素材、受众和用户目标决定。")
+                 "虚构、趣事或剧情才优先选 story。其他形式、混合创作或类型不明确时选 general，保留用户自己的片型描述。")
     return "\n".join(lines)

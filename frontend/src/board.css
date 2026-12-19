@@ -291,6 +291,18 @@
 .cut-media {
   margin-top: -6px;
 }
+.cut-study figure {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cut-study img {
+  display: block;
+  max-width: 100%;
+  max-height: 50vh;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
 .cut-source {
   display: flex;
   gap: 12px;

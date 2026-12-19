@@ -22,7 +22,11 @@ export function stillFor(project: Project, shot: Shot, cards: Card[]) {
   const original = project.plan?.lines.find((s) => s.id === shot.id)?.visual;
   if (!original || v.type !== original.type) return;
   if (v.template === "illustration") {
-    if (!Array.isArray(original.params?.layers)) return;
+    if (
+      !Array.isArray(original.params?.layers) &&
+      typeof original.params?.program !== "string"
+    )
+      return;
   } else if (v !== original && JSON.stringify(v) !== JSON.stringify(original))
     return;
   return (

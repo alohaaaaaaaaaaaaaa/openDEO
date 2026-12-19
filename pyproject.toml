@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openDEO"
-version = "0.5.0"
+version = "0.6.0"
 description = "openDEO local video studio, review and delivery"
 requires-python = ">=3.12"
 license = "MIT"
@@ -30,7 +30,7 @@ namespaces = false
   "assets/voice-*.mp3",
   "examples/book.mp4", "examples/bakery.mp4", "examples/lamp.mp4",
 ]
-"va.skills" = ["opendeo-*/SKILL.md"]
+"va.skills" = ["opendeo-*/SKILL.md", "opendeo-motion/references/drawing.md"]
 
 [tool.setuptools.exclude-package-data]
 "va.studio" = ["assets/voice-.mp3", "assets/voice-*[!a-z0-9-]*.mp3"]

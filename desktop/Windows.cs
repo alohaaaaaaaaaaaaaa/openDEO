@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -16,8 +15,8 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("openDEO")]
 [assembly: AssemblyProduct("openDEO")]
-[assembly: AssemblyVersion("0.5.0.0")]
-[assembly: AssemblyInformationalVersion("0.5.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyInformationalVersion("0.6.0")]
 
 internal sealed class StudioWindow : Form
 {
@@ -39,14 +38,14 @@ internal sealed class StudioWindow : Form
         return Directory.Exists(Path.Combine(directory, "projects")) || File.Exists(Path.Combine(directory, ".env"));
     }
     private readonly Label message = new Label();
-    private readonly ToolStripButton browser = new ToolStripButton("打开网页版");
-    private readonly ToolStripButton folder = new ToolStripButton("项目目录");
     private readonly HashSet<CoreWebView2DownloadOperation> transfers = new HashSet<CoreWebView2DownloadOperation>();
     private Process child;
     private string address;
     private volatile string lastError;
+    private bool serviceRunning;
     private bool closing;
     private bool fallback;
+    private bool CanShowEditor => serviceRunning && !closing && !fallback;
 
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
@@ -72,48 +71,15 @@ internal sealed class StudioWindow : Form
         ForeColor = Color.FromArgb(25, 26, 28);
         Font = new Font("Microsoft YaHei UI", 10);
 
-        var bar = new ToolStrip {
-            Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, Font = Font,
-            BackColor = Color.White, Renderer = new ToolbarStyle(),
-            Padding = new Padding(12, 4, 12, 4)
-        };
-        foreach (var button in new[] {browser, folder}) {
-            button.Padding = new Padding(9, 4, 9, 4);
-            button.ForeColor = ForeColor;
-            button.Enabled = false;
-            bar.Items.Add(button);
-        }
-        browser.Click += (sender, e) => Open(address);
-        if (HasData(previous)) {
-            // Local media paths can be absolute. Never relocate a project library.
-            if (!HasData(data)) data = previous;
-            else {
-                var oldFolder = new ToolStripButton("旧版项目目录") { ForeColor = ForeColor, Padding = folder.Padding };
-                oldFolder.Click += (sender, e) => Open(previous);
-                bar.Items.Add(oldFolder);
-            }
-        }
-        folder.Click += OpenProjectFolder;
+        // Local media paths can be absolute. Never relocate a project library.
+        if (!HasData(data) && HasData(previous)) data = previous;
         message.Dock = DockStyle.Fill;
         message.TextAlign = ContentAlignment.MiddleCenter;
         message.Text = "正在启动 openDEO…";
         message.Padding = new Padding(24);
         Controls.Add(message);
-        Controls.Add(bar);
         Shown += Start;
         FormClosing += Stop;
-    }
-
-    private sealed class ToolbarStyle : ToolStripProfessionalRenderer
-    {
-        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { }
-
-        protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
-        {
-            if (!e.Item.Selected && !e.Item.Pressed) return;
-            using (var brush = new SolidBrush(Color.FromArgb(230, 241, 255)))
-                e.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, e.Item.Size));
-        }
     }
 
     private void ShowStatus(string text)
@@ -127,33 +93,6 @@ internal sealed class StudioWindow : Form
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "openDEO"); }
-    }
-
-    private async void OpenProjectFolder(object sender, EventArgs e)
-    {
-        if (closing || !folder.Enabled || address == null) return;
-        folder.Enabled = false;
-        try {
-            // Also works when WebView2 is unavailable and the editor is in a browser.
-            var request = WebRequest.CreateHttp(address + "api/storage/open");
-            request.Proxy = null;
-            request.AllowAutoRedirect = false;
-            request.Method = "POST";
-            request.Headers["X-openDEO"] = "1";
-            request.ContentType = "application/json";
-            var body = Encoding.UTF8.GetBytes("{}");
-            request.ContentLength = body.Length;
-            using (var stream = await request.GetRequestStreamAsync())
-                await stream.WriteAsync(body, 0, body.Length);
-            using (var response = (HttpWebResponse)await request.GetResponseAsync()) {
-                if (response.StatusCode != HttpStatusCode.OK) throw new WebException();
-            }
-        } catch (Exception) {
-            if (!closing && !IsDisposed)
-                MessageBox.Show(this, "无法打开项目目录。请检查硬盘连接，或在设置中重新选择保存位置。", "openDEO");
-        } finally {
-            if (!closing && !IsDisposed) folder.Enabled = browser.Enabled;
-        }
     }
 
     private Process Launch()
@@ -200,7 +139,7 @@ internal sealed class StudioWindow : Form
             if (!hello.Success || int.Parse(hello.Groups[3].Value) > 65535)
                 throw new InvalidOperationException(lastError ?? "未收到本机工作台地址，请检查解压后的文件。");
             address = hello.Groups[2].Value;
-            browser.Enabled = folder.Enabled = true;
+            serviceRunning = true;
             bool reuse = hello.Groups[1].Value == "REUSE";
             if (reuse) Text = "openDEO  ·  已连接现有工作台";
             _ = WatchService(reuse);
@@ -217,7 +156,7 @@ internal sealed class StudioWindow : Form
             while (await child.StandardOutput.ReadLineAsync() != null) { }
         } catch (IOException) { }
         if (closing || reuse || IsDisposed) return;
-        browser.Enabled = folder.Enabled = false;
+        serviceRunning = false;
         ShowStatus("本机工作台已停止。请重新打开 openDEO。\r\n\r\n" + lastError);
     }
 
@@ -230,12 +169,12 @@ internal sealed class StudioWindow : Form
     private async Task ShowEditor()
     {
         var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView2"));
-        if (closing || !browser.Enabled) return;
+        if (!CanShowEditor) return;
         var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
         Controls.Add(view);
         view.BringToFront();
         await view.EnsureCoreWebView2Async(environment);
-        if (closing || !browser.Enabled) return;
+        if (!CanShowEditor) return;
         var core = view.CoreWebView2;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.AreDevToolsEnabled = false;
@@ -272,6 +211,12 @@ internal sealed class StudioWindow : Form
                 UseBrowser();
             }
         };
+        // Restrict the desktop styling to the editor's own top-level document.
+        var script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "openDEOData", "desktop.js");
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            "if (window === window.top && location.origin + '/' === '" + address + "') {\n" +
+            File.ReadAllText(script, Encoding.UTF8) + "\n}");
+        if (!CanShowEditor) return;
         // Native file pickers, drag-and-drop and Downloads remain WebView2 defaults.
         message.Visible = false;
         core.Navigate(address);
@@ -279,7 +224,7 @@ internal sealed class StudioWindow : Form
 
     private void UseBrowser()
     {
-        if (closing || fallback || !browser.Enabled) return;
+        if (!CanShowEditor) return;
         fallback = true;
         ShowStatus("桌面视图暂不可用，已切换到网页版。\r\n请保留本窗口，让工作台继续运行。\r\n\r\n" +
                    address + "\r\n\r\n安装或更新 Microsoft Edge WebView2 Runtime 后可重试桌面视图。");
@@ -297,7 +242,6 @@ internal sealed class StudioWindow : Form
         e.Cancel = true;
         if (closing) return;
         closing = true;
-        browser.Enabled = folder.Enabled = false;
         ShowStatus("正在关闭工作台，等待当前剪辑任务完成…");
         // EOF ends only the server we started. A REUSE process never owns that server.
         try { child.StandardInput.Close(); }

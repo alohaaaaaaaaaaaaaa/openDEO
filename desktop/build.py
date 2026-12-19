@@ -103,6 +103,7 @@ def copy_studio(res):
         names.update(p.relative_to(package) for p in path.glob("*.py") if not p.name.startswith("."))
     for skill in ("sequence", "type", "motion", "image", "video", "sound"):
         names.add(Path(f"skills/opendeo-{skill}/SKILL.md"))
+    names.add(Path("skills/opendeo-motion/references/drawing.md"))
     for film in ("book", "bakery", "lamp"):
         names.add(Path(f"studio/examples/{film}.mp4"))
 
@@ -128,6 +129,7 @@ def copy_studio(res):
         shutil.copyfile(file(package, name), target)
     shutil.copyfile(file(ROOT, "LICENSE"), res / "LICENSE.txt")
     shutil.copyfile(file(NATIVE, "previous-library.txt"), res / "previous-library.txt")
+    shutil.copyfile(file(NATIVE, "desktop.js"), res / "desktop.js")
 
 
 def run(*args):

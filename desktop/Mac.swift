@@ -32,12 +32,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         NSApp.appearance = NSAppearance(named: .aqua)
         let main = NSMenu()
         let app = NSMenu(title: "openDEO")
-        app.addItem(withTitle: "打开网页版", action: #selector(browser), keyEquivalent: "b").target = self
-        app.addItem(withTitle: "项目目录", action: #selector(folder), keyEquivalent: "p").target = self
-        if base != Self.previous && Self.hasData(Self.previous) {
-            app.addItem(withTitle: "旧版项目目录", action: #selector(oldFolder), keyEquivalent: "").target = self
-        }
-        app.addItem(.separator())
         app.addItem(withTitle: "退出 openDEO", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: "编辑")
         for (title, action, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"),
@@ -57,16 +51,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         window.minSize = NSSize(width: 700, height: 490)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        let accessory = NSTitlebarAccessoryViewController()
-        let buttons = NSStackView(views: [
-            NSButton(title: "项目目录", target: self, action: #selector(folder)),
-            NSButton(title: "打开网页版 ↗", target: self, action: #selector(browser))])
-        buttons.orientation = .horizontal
-        buttons.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 10)
-        buttons.setFrameSize(buttons.fittingSize)
-        accessory.view = buttons
-        accessory.layoutAttribute = .right
-        window.addTitlebarAccessoryViewController(accessory)
         let config = WKWebViewConfiguration()
         web = WKWebView(frame: area, configuration: config)
         web.navigationDelegate = self
@@ -81,6 +65,9 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
 
     func start() throws {
         let resources = Bundle.main.resourceURL!
+        let script = try String(contentsOf: resources.appendingPathComponent("desktop.js"), encoding: .utf8)
+        web.configuration.userContentController.addUserScript(
+            WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         var env = ProcessInfo.processInfo.environment
         env["PYTHONHOME"] = nil
@@ -122,7 +109,7 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         }
         ownsService = line.hasPrefix("READY ")
         address = url
-        window.title = "openDEO   ·   剪辑工作台"
+        window.title = "openDEO"
         web.load(URLRequest(url: url))
         if ownsService {
             process.terminationHandler = { _ in DispatchQueue.main.async {
@@ -139,28 +126,6 @@ final class Studio: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
         alert.runModal()
         NSApp.terminate(nil)
     }
-
-    @objc func browser() { if let url = address { NSWorkspace.shared.open(url) } }
-    @objc func folder() {
-        guard let address, !closing else { return }
-        // Use the service's current selection even when a browser tab changed it.
-        var request = URLRequest(url: address.appendingPathComponent("api/storage/open"), timeoutInterval: 15)
-        request.httpMethod = "POST"
-        request.setValue("1", forHTTPHeaderField: "X-openDEO")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("{}".utf8)
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            guard (response as? HTTPURLResponse)?.statusCode != 200 else { return }
-            DispatchQueue.main.async {
-                guard !self.closing else { return }
-                let alert = NSAlert()
-                alert.messageText = "无法打开项目目录"
-                alert.informativeText = "请检查硬盘连接，或在设置中重新选择保存位置。"
-                alert.beginSheetModal(for: self.window)
-            }
-        }.resume()
-    }
-    @objc func oldFolder() { NSWorkspace.shared.open(Self.previous) }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         NSApp.terminate(nil)

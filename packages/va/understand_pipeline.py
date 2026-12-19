@@ -214,8 +214,7 @@ def run(folder: Path, out: Path, llm: LLM, fast_llm: LLM | None = None, asr=None
     _dump(out / "brief.json", brief.model_dump())
     from va.core import genres
 
-    playbook = genres.pick(_as_text(brief.get("genre")) or und.get("likely_genre"), _as_text(brief.get("purpose")),
-                           key=_as_text(brief.get("genre_key")) or und.get("genre_key"))
+    playbook = genres.for_brief(brief, und)
     facts = [u for u in und.get("uncertain") or [] if u.get("kind") == "fact"] if playbook.rigor != "none" else []
     _dump(out / "facts_to_verify.json", facts)
     _dump(out / "questions.json", [q.model_dump() | {"ask_score": q.ask_score} for q in book.open()])
@@ -239,9 +238,3 @@ def run(folder: Path, out: Path, llm: LLM, fast_llm: LLM | None = None, asr=None
 
 def _dump(path: Path, data) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def _as_text(value) -> str | None:
-    if value is None:
-        return None
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)

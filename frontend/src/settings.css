@@ -213,8 +213,8 @@
 .opset-row {
   min-height: 56px;
 }
-.opset-row:not(:first-child)::before,
-.opset-setting:not(:first-child)::before {
+.opset-row + .opset-row::before,
+.opset-setting + .opset-setting::before {
   content: "";
   position: absolute;
   top: 0;
@@ -223,7 +223,7 @@
   height: 1px;
   background: var(--op-separator);
 }
-.opset-row:not(:first-child)::before {
+.opset-row + .opset-row::before {
   left: 48px;
 }
 .opset-row:hover {
@@ -373,19 +373,29 @@
     display: none;
   }
 }
-.opset-path {
-  padding: 12px 14px;
-  font-size: 14px;
+.opset .opset-path {
+  field-sizing: content;
+  min-height: 44px;
+  max-height: 8em;
+  border-radius: 12px;
   font-weight: 400;
+  resize: none;
   overflow-wrap: anywhere;
-  user-select: all;
 }
 .opset-storage-actions {
   gap: 8px 16px;
   margin-top: 4px;
 }
-.opset-storage-actions .btn {
+.opset-storage-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
   margin-left: auto;
+}
+.opset-storage-buttons .btn {
+  min-height: 40px;
+  min-width: 92px;
 }
 .opset-storage-notice {
   margin-top: 0;

@@ -15,6 +15,7 @@ how the chosen direction is shown.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -28,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 from va.agent.editor import Editor
 from va.agent.llm import LLM, image_part
 from va.agent.store import TimelineStore
-from va.agent.tools import BaseTool, ToolContext, ToolRegistry, ToolResult
+from va.agent.tools import BaseTool, FinishTool, ToolContext, ToolRegistry, ToolResult
 from va.core.brief import Option, Question
 from va.core.digest import timeline_digest
 from va.core.models import AssetMeta, Timeline
@@ -37,6 +38,7 @@ from va.media.ffmpeg import ffmpeg, ffprobe_json
 from va.media.render import RenderPlan
 from va.media.text import font_path
 from va.qc.runner import run_qc
+from va.sourcing import generated_picture, original_only
 
 REVIEW_SYSTEM = """你是这条片子的剪辑师，现在要检查自己的粗剪（animatic）并改好它。方向和 Brief 已经由用户定了，不要改它们；你只改"怎么呈现"。
 这里的 QC 只检查审片预览。正式质检由系统在导出后单独执行。done 只代表本轮审片完成。summary 只写实际修改、镜头观察和待确认的问题，不得宣称成片已通过质检或可以交付。
@@ -61,8 +63,9 @@ cutaways 的 at_s 是成片秒数，src_in_s 从来源镜开头算。对照插�
 2. 当镜头任务是实景，检索失败也不能用曲线、图表或文字卡代替实拍。先核对项目现有实拍。工具允许时，可用 resource_line 检索同一对象与动作的镜头，或在授权范围内用生成图片、视频补足非证据性的画面。数量与关系难以直观看清时才考虑内置动画。只给出能实际执行的换镜指令，缺素材就写明缺口。引用保留原文与来源，示意图不冒充证据。
 3. 核对字幕的首尾时机，是否遮挡主体、引语、图例、数据或来源。起止时间以 [start,end) ticks 为准，前句结束等于后句开始是正常衔接，不能按四舍五入的时长判断重叠。去掉制作备注和重复叠字，修正错字。不要擅删用户要求的完整字幕或出处。不要让补充说明与原字幕重叠、截短人声同步字幕或用制作术语描述镜头。
 4. 比较每镜的首尾变化和持续时间，区分有意阅读或观察与无任务的空等。只改能确认的问题，不裁断有配音的段落。
-5. 你收到的没有音频，不能声称听到音乐、原声、混音或停顿。sound 是计划，核对时间线有无对应音轨，必要时记录缺口。响度指标不能证明人声被压住，不能据此随意调音量。
+5. 你收到的没有音频，不能声称听到音乐、原声、混音或停顿。sound 是计划，pause_timing 是初次装配时测到的旁白间隔，复剪后以当前时间线为准。核对音轨和留白期间的动作。响度指标不能证明人声被压住。
 6. 对照画面已有的角标、卡片上的副题与单独的字幕轨。ai_image、ai_video 和 frame_still 已带左上角 AI 标识，不重复添加。只有一份的说明字幕不能因出现在预览中就被当成重复删掉。图表和片名出现重影时可把后镜切入改为 cut。程序配乐的逐镜强弱和淡出已写入音频文件，轨道增益不会显示这些变化。
+原件镜头 original_only 保留指定素材，检索镜只能重找同一原件。picture_source 是采用素材的元数据，不能证明事件真实。核对出处是否清楚且只标一次，转述、演示和拟音有没有被剪成现场证据。不要删掉指定笑点、反应或署名。片尾口播和画面署名分别查。
 授权不清、隐私或身份是否可以公开、关键事实无法核实、要不要换掉用户指定的画面或改变已确认的表达，必须在动手前调用 ask_user。不要只在 summary 留一句“请确认”。用简短中文说明具体画面、选择和影响，给 2–4 个可行选项。lines 列出受影响的全部原始镜号，如 ["l2","l4"]。只有涉及全片时才留空。
 提出问题后保留相关画面、插入、字幕和声音，等用户回答。推荐项、没有回答、系统仍在运行都不代表同意。不要在同批工具调用里先改后问。待确认期间不新增付费画面。继续检查其他镜头，可修正独立的字幕错字等。没有其他工作时直接 finish，状态 needs_review。只总结实际生效的修改和还需用户决定的事项。
 先问自己这项回答会具体改变哪个镜头、声音、字幕、版权或交付决定。只影响内部复核记录、可选发布建议或用户没有要求的片外文案，直接在 summary 用简洁准确的措辞陈述，不新增待答问题。用户明确要求交付的文案、真实性、隐私、授权等实质性疑问仍需确认。
@@ -71,6 +74,7 @@ cutaways 的 at_s 是成片秒数，src_in_s 从来源镜开头算。对照插�
 原创插画中没有可读的文字或代码。先核对主体是否完整、人物肢体是否相连、操作前后是否真的发生了所说的变化。同一个布景连用时优先修原动画的构图或动作。修不了就指出镜号、看到的事实和要补的动作，标 needs_review。不要用静图、泛泛相关的图库素材或换页代替动作，不得通过删减检索条件放弃主体、动作和风格。
 先查最关键的疑点，给修改后复看和 finish 留出轮次。每次换镜都要重新看抽帧，确认真实内容比之前更好，再做下一次尝试。结果不对先 undo。同一镜两次检索没有命中就保留原画面，写明缺什么，不反复检索。
 审片结论依据看过的终版画面、实际时间线和质检结果。抽帧及听感的固有限制要如实说明。完成范围内的核对且无具体未解决问题可用 done；有待确认问题、未复核修改或明显缺陷用 needs_review。已设置的淡出不得反复修改。
+终版仍有可定位的画面或字幕问题时，逐条填入 finish.findings。line 用原始镜号，problem 写具体可见的缺陷和需核对之处，kind 用 picture 或 text。不要把例行回听提醒、已修问题或用户决定列为画面问题。已有待复核项不必重复登记。
 翻页后只保留最新一批逐镜图。翻页前把镜号、具体问题和可行修法写进 inspect_frames 的 notes，供后续合并处理。按本轮进度继续，不要因上一批图片不再显示而重新从头看。
 确定能在本轮权限内修复的问题要动手改，不能只留建议。把独立且已核实的修改集中在一轮做，时间线改动合为一次 apply_ops，换画面用 resource_line。没问题的行不要动。改完后用 render_proxy 重新看，未修改时无需重新渲染。每轮只请求一次渲染、一次翻页或一批动作抽帧，收到并看完终版所有页后，再单独调用 finish。未核实的版本用 needs_review，summary 写清楚改了什么、还剩什么问题。
 
@@ -110,8 +114,65 @@ def _selection(numbers: list[int]) -> str:
     return f"if(lt(n,{numbers[mid]}),{_selection(numbers[:mid])},{_selection(numbers[mid:])})"
 
 
+def _text_windows(timeline: Timeline, rate: Fraction) -> list[tuple[int, int, int]]:
+    """Half-open proxy frame ranges for the text layers drawn by Renderer."""
+    spans = [(clip.tl_start, clip.tl_start + clip.tl_dur, 2) for _, clip in timeline.overlay_clips()
+             if clip.kind == "title" and (clip.text or "").strip()]
+    if timeline.captions.enabled and timeline.captions.burn_in:
+        spans.extend((cue.start, cue.end, 1) for cue in timeline.captions.cues if cue.text.strip())
+
+    windows = []
+    changes = {}
+    for start, end, priority in spans:
+        # The overlay filter compares frame PTS to six-decimal seconds, unlike
+        # the picture edit, which rounds boundaries to the nearest frame.
+        a, b = (math.ceil(rate * Fraction(f"{ticks_to_sec(t):.6f}")) for t in (start, end))
+        if a >= b:
+            continue
+        windows.append((a, b, priority))
+        changes[a] = changes.get(a, 0) + 1
+        changes[b] = changes.get(b, 0) - 1
+    count = 0
+    boundaries = sorted(changes)
+    for a, b in zip(boundaries, boundaries[1:]):
+        count += changes[a]
+        if count > 1:
+            windows.append((a, b, 2 + count))
+    return windows
+
+
+def _sample_text(numbers: tuple[int, ...], windows: list[tuple[int, int, int]]) -> tuple[int, ...]:
+    """Keep the cut edges. Use interior slots first for overlapping text, then titles and cues."""
+    if not windows:
+        return numbers
+    choices = []
+    for start, end, priority in windows:
+        a, b = max(start, numbers[0]), min(end, numbers[-1] + 1)
+        if a < b:
+            # At equal priority, preserve the existing samples wherever possible.
+            choices.append((priority, any(a <= n < b for n in numbers), b - a, a, b))
+    result = list(numbers)
+    middle = len(numbers) // 2
+    free = [i for i in range(1, len(numbers) - 1) if i != middle or len(numbers) == 3]
+    for priority, _, _, a, b in sorted(choices, reverse=True):
+        if not free:
+            break
+        # In a triptych only a real overlap merits displacing the single
+        # sample of the action. Five-frame rows always retain the midpoint.
+        if len(numbers) == 3 and priority <= 2:
+            continue
+        if any(a <= n < b for i, n in enumerate(result) if i not in free):
+            continue
+        middle = (a + b - 1) / 2
+        index = min(free, key=lambda i: abs(result[i] - middle))
+        if not a <= result[index] < b:
+            result[index] = int(middle)
+        free.remove(index)
+    return tuple(sorted(result))
+
+
 def frame_sheets(video: Path, timeline: Timeline, out: Path, thumb_w: int = 384,
-                 *, dense: bool = False) -> tuple[list[Path], list[str]]:
+                 *, dense: bool = False, shot_frames: dict | None = None) -> tuple[list[Path], list[str]]:
     clips = sorted((c for _, c in timeline.video_clips() if c.kind in ("video", "image") and c.tl_dur > 0),
                    key=lambda c: c.tl_start)
     if not clips:
@@ -126,7 +187,8 @@ def frame_sheets(video: Path, timeline: Timeline, out: Path, thumb_w: int = 384,
     tw, th = max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2)
     label_h = 26
     rows = max(1, 1400 // (th + label_h))
-    samples, labels = [], []
+    samples, labels, sample_ids = [], [], []
+    text_windows = _text_windows(timeline, rate) if dense else []
 
     def sample(label: str, start: int, end: int) -> None:
         # Round absolute boundaries like the renderer. A zero-frame gap between
@@ -139,10 +201,12 @@ def frame_sheets(video: Path, timeline: Timeline, out: Path, thumb_w: int = 384,
         edge = min(round(fps * 0.12), (last - first) // 8)
         middle = (first + last) // 2
         if cols == 5:
-            samples.append((first + edge, (first + middle) // 2, middle, (middle + last) // 2, last - edge))
+            numbers = (first + edge, (first + middle) // 2, middle, (middle + last) // 2, last - edge)
         else:
-            samples.append((first + edge, middle, last - edge))
+            numbers = (first + edge, middle, last - edge)
+        samples.append(_sample_text(numbers, text_windows))
         labels.append(label)
+        sample_ids.append(lid)
 
     for clip in clips:
         lid = clip.id.removeprefix("c_")
@@ -204,7 +268,14 @@ def frame_sheets(video: Path, timeline: Timeline, out: Path, thumb_w: int = 384,
                 for col, n in enumerate(numbers):
                     x, y = pane * (pane_w + gutter) + col * tw, row * (th + label_h)
                     with Image.open(files[n]) as img:
-                        sheet.paste(img.convert("RGB"), (x, y))
+                        frame = img.convert("RGB")
+                        sheet.paste(frame, (x, y))
+                        if shot_frames is not None and first + index >= start:
+                            # Omit labels, absolute times and repeated page-boundary rows
+                            # from the picture comparison. Keep the actual sample times.
+                            shot = sample_ids[first + index]
+                            stamp = hashlib.sha256(frame.tobytes()).hexdigest()
+                            shot_frames.setdefault(shot, []).append((n / fps, stamp))
                     draw.text((x + 5, y + th + 2), f"{label}   {n / fps:.2f}s",
                               fill="#ffcc80" if " <- " in label else "#ebebeb", font=row_font)
             path = out if start == 0 else out.with_name(f"{out.stem}_p{len(pages) + 1}{out.suffix}")
@@ -223,7 +294,9 @@ _ART_EDIT = """
 仅有 editable_art 的镜头可用 resource_line 调整原来那幅画，保留画风、角色和图层。visual 填
 {"type":"adjust_illustration","camera":[中心x,中心y,倍率],"keys":{"图层名":[[0,0,0],[0.7,80,40],[1,80,40]]}}。
 只写要改的字段，why 写原来什么看不清和改完应看到什么。camera 是固定取景，会取消本镜推拉，中心各 0–1000、倍率 1–3。原画中心 (500,500)，右下为正；画面宽和高的八成中较短者对应 1000 单位除以倍率。看不清小动作时才靠近，保留起点、接触和落点。用户锁定构图时不要动机位。
-layers 按绘制顺序列出层名。motion 给出活动层原来的首尾姿态，中间可能另有动作。只在缺失或错位时，按层名替换该层的完整 keys，每层 1–24 帧。[镜内时间比例,相对原画横移,纵移,顺时针角度,缩放,不透明度]，末尾缺省为 0,0,0,1,1。时间比例从 0 到 1 递增。弹性形变可用完整七项，将缩放一项展开为横向缩放、纵向缩放，末项始终是不透明度。一起运动的细节同步调整。不要猜新图层。检查前后镜的起止姿态，改完用 render_proxy 核实实际效果。
+layers 按绘制顺序列出层名。motion 给出活动层姿态，标为 ends_only 的层只显示首尾，中间另有动作。
+如果整段轨迹只是偏离正确位置，用 "offsets":{"已有层名":[横移量,纵移量]} 修整层，保留所有中途动作、停顿、旋转和伸缩。可一起校正关联层。位移增量以当前画稿的原画坐标计算。不要和 keys 或 hide 同时指定同一层。前后镜若延续同一动作，同步核对交接处。
+只有动作本身有误时才按层名替换该层的完整 keys，每层 1–24 帧。[镜内时间比例,相对原画横移,纵移,顺时针角度,缩放,不透明度]，末尾缺省为 0,0,0,1,1。时间比例从 0 到 1 递增。弹性形变可用完整七项，将缩放一项展开为横向缩放、纵向缩放，末项始终是不透明度。一起运动的细节同步调整。不要猜新图层。检查前后镜的起止姿态，改完用 render_proxy 核实实际效果。
 位置、倍率和时间都用 JSON 数值。bounds 给出运动层首尾帧的原画外框 [左,上,右,下]，未扣裁切和遮挡。转动时若已连在一起的部件分开，先核对 pivots。可只传 "pivots":{"现有层名":[旋转中心x,旋转中心y]} 让它们绕同一点转动，不必改掉整段姿态。修改只影响本镜。
 motion_checks 给出图层运动线索，需对照实际画面。注意角色是否像静止贴纸一样滑动，动作中关节和支撑点能否接上。刚体整体平移、物体离手或有意分开都可能合理，不能仅凭外框关系改镜。
 若后镜才登场的道具、已经退场的角色或错放的前景在此镜挡住主体，使用 "hide":["需要在本镜隐藏的已有层名"]，改后看这一镜和下一镜。不要隐藏承载证据、必要说明、主体或关键结果的内容。能直接处理的构图问题由你处理，不能让用户来决定技术操作。
@@ -231,7 +304,7 @@ motion_checks 给出图层运动线索，需对照实际画面。注意角色是
 
 
 def _art_controls(params: dict) -> dict:
-    """Keep paths, shape arrays and intermediate keyframes out of the context."""
+    """Expose bounded controls only for the active, editable illustration."""
     controls = {"camera": params.get("camera", [500, 500, 1]),
                 "layers": [layer["id"] for layer in params["layers"]], "motion": {}}
     if "camera_end" in params:
@@ -240,16 +313,86 @@ def _art_controls(params: dict) -> dict:
     from va.sourcing.artwork import layer_bounds, prepare
 
     layers = prepare(params)["layers"]
+    simple = _editable_vertices(layers)
+    if simple:
+        controls["outlines"] = simple
     if clues := motion_checks(layers, [0, .25, .5, .75, 1]):
         controls["motion_checks"] = clues
+    extra = 16
     for layer in layers:
         keys = layer.get("keys") or []
         if keys and keys != [[0, 0, 0, 0, 1, 1]]:
-            controls["motion"][layer["id"]] = keys if len(keys) <= 2 else [keys[0], keys[-1]]
+            cost = max(0, len(keys)-2)
+            if cost <= extra:
+                controls["motion"][layer["id"]] = keys
+                extra -= cost
+            else:
+                controls["motion"][layer["id"]] = [keys[0], keys[-1]]
+                controls.setdefault("ends_only", []).append(layer["id"])
             controls.setdefault("bounds", {})[layer["id"]] = [layer_bounds(layer, p) for p in (0, 1)]
             if "pivot" in layer:
                 controls.setdefault("pivots", {})[layer["id"]] = layer["pivot"]
     return controls
+
+
+def _editable_vertices(layers: list[dict]) -> dict:
+    """Only isolated strokes or polygons can be reshaped during editorial review."""
+    out = {}
+    for layer in layers:
+        if len(layer["shapes"]) != 1:
+            continue
+        shape, = layer["shapes"]
+        if shape[0] not in ("line", "poly"):
+            continue
+        points = shape[3:] if shape[0] == "line" else shape[2:]
+        if len(points) > 32:
+            continue
+        out[layer["id"]] = {"kind": shape[0], "points": points}
+        if len(out) == 8:
+            break
+    return out
+
+
+_OUTLINE_EDIT = """
+只有 editable_art.outlines 中列出的独立线条或多边形允许改轮廓。points 是变换前原画顶点，按 x,y 交替。若实测轮廓本身错误，平移和运镜都无法修复时，可在 adjust_illustration 加 "vertices":{"已有层名":[x1,y1,x2,y2,...]}，只替换顶点，保留颜色、线宽、类型和时序。line 需 2–16 个点，poly 需 3–16 个点。按各时刻的实际位置检查端点、转折和遮挡，保持图形本身的含义。保留有意的折线与风格化造型。不得改写真实数据、证据或标识。
+"""
+
+
+def _program_visual(visual: dict) -> bool:
+    return (visual.get("type") == "animation" and visual.get("template") == "illustration"
+            and isinstance(visual.get("params"), dict) and "program" in visual["params"])
+
+
+def _program_take(line: dict, clip, sourced: dict) -> bool:
+    # Inserts keep the original s_<line> asset id. A later user replacement
+    # instead changes the asset id while leaving the saved plan untouched.
+    return ((_program_visual(line.get("visual") or {}) or line.get("art_error") == "ProgramError")
+            and (not clip or clip.asset_id == f"s_{line['id']}")
+            and sourced.get("origin") not in ("insert", "user") and sourced.get("status") != "user")
+
+
+_COMPOSITIONS = ("program", "cutout")
+
+
+def _overlay_metadata(visual: dict, used: dict, asset: AssetMeta | None) -> dict:
+    """Expose only the adopted composition's public action and proofing note."""
+    action = used.get("overlay_action")
+    if (visual.get("type") != "ai_image" or used.get("status") != "ready"
+            or used.get("origin") not in (None, "generated") or not isinstance(action, str) or not action.strip()):
+        return {}
+    if asset and used.get("path") and Path(used["path"]).resolve() != Path(asset.path).resolve():
+        return {}
+    method = used.get("overlay_method", visual.get("overlay_method"))
+    if method and (method not in _COMPOSITIONS or method != visual.get("overlay_method", method)
+                   or action.strip() != str(visual.get("overlay_action") or "").strip()):
+        return {}
+    metadata = {"overlay_action": action.strip()}
+    if method:
+        metadata["overlay_method"] = method
+    note = used.get("art_review") or used.get("reason")
+    if isinstance(note, str) and note.strip():
+        metadata["art_review"] = note.strip()[:320]
+    return metadata
 
 
 def _script_rows(plan: dict, sourcing: dict, ctx: ToolContext | None = None) -> list[dict]:
@@ -279,6 +422,10 @@ def _script_rows(plan: dict, sourcing: dict, ctx: ToolContext | None = None) -> 
                      "shot_role": line.get("shot_role"), "viewer_task": line.get("viewer_task"),
                      "transition": clip.transition if clip else line.get("transition"), "transition_reason": line.get("transition_reason"),
                      "sound": line.get("sound"), "reason": line.get("reason") or ""})
+        if original_only(v) or original_only(res):
+            rows[-1]["original_only"] = True
+        if line.get("pause_timing"):
+            rows[-1]["pause_timing"] = line["pause_timing"]
         if line.get("beat_id"):
             rows[-1]["beat_id"] = line["beat_id"]
         if line.get("sources"):
@@ -290,13 +437,26 @@ def _script_rows(plan: dict, sourcing: dict, ctx: ToolContext | None = None) -> 
                 artwork = v.get("params") or {}
                 layout = rows[-1]["planned_layout"]
                 layout.pop("params", None)
-                layout["illustration"] = v.get("illustration") or {}
-                layout["layer_count"] = len(artwork.get("layers") or [])
-                layout["camera"] = artwork.get("camera", [500, 500, 1])
+                if _program_visual(v):
+                    if _program_take(line, clip, res):
+                        design = v.get("illustration") or {}
+                        layout["illustration"] = {k: design[k] for k in ("scene", "action") if k in design}
+                        layout["program_animation"] = True
+                else:
+                    layout["illustration"] = v.get("illustration") or {}
+                    layout["layer_count"] = len(artwork.get("layers") or [])
+                    layout["camera"] = artwork.get("camera", [500, 500, 1])
         # A re-sourced shot can have the same generator and a different picture.
         # Never describe the original layout as current after a swap or undo.
         used = res if not clip or clip.asset_id == f"s_{line['id']}" else swaps.get(clip.asset_id, {})
-        if clip and shown == "animation:illustration":
+        rights = (asset.rights if asset else {}) or used.get("rights") or {}
+        if rights and (clip or not ctx):
+            credit = {k: str(rights[k])[:160] for k in ("title", "source", "attribution") if rights.get(k)}
+            if basis := (rights.get("extra") or {}).get("match_basis"):
+                credit["match_basis"] = str(basis)[:160]
+            if credit:
+                rows[-1]["picture_source"] = credit
+        if clip and shown == "animation:illustration" and not _program_visual(v):
             if used.get("editable_art"):
                 rows[-1]["editable_art"] = used["editable_art"]
             elif (clip.asset_id == f"s_{line['id']}" and v.get("template") == "illustration"
@@ -306,6 +466,8 @@ def _script_rows(plan: dict, sourcing: dict, ctx: ToolContext | None = None) -> 
             rows[-1]["shown_layout"] = {k: used[k] for k in ("layout", "art_asset") if used.get(k)}
         if shown in ("ai_image", "frame_still") and used.get("headline"):
             rows[-1]["headline"] = used["headline"]
+        if shown == "ai_image":
+            rows[-1].update(_overlay_metadata(v, used, asset))
         if shown == "text_card" and used.get("shown_text"):
             rows[-1]["shown_text"] = used["shown_text"]
         if asset and asset.label:
@@ -340,6 +502,12 @@ def _watchpoints(plan: dict) -> str:
 
     watch = []
     read = plan.get("sequence_review")
+    if isinstance(read, dict) and read.get("status") == "unavailable":
+        watch.append("初版分镜未完成独立审读。请按实际成片连看各镜动作和信息是否接得上，"
+                     "有旁白或字幕时再通读上下句，别凭分镜说明判定已经拍到。")
+    if isinstance(read, dict) and read.get("sampled_ranges"):
+        count = sum(end - start + 1 for start, end in read["sampled_ranges"])
+        watch.append(f"初稿仅抽读 {count}/{read['total']} 镜。请按当前粗剪逐页核对，未读部分不能视为通过。")
     if isinstance(read, dict) and read.get("status") == "revise" and read.get("problem"):
         # A new draft can renumber shots. Never point a repair at an old ID.
         for finding in (read, read.get("speech")):
@@ -354,7 +522,8 @@ def _watchpoints(plan: dict) -> str:
         if not isinstance(issue, dict) or not issue.get("detail"):
             continue
         code = issue.get("code")
-        if code == "READING_RUN" or code not in _EDITORIAL | {"REUSED_ACTION", "ART_REVIEW"}:
+        if code == "READING_RUN" or code not in _EDITORIAL | {
+                "REUSED_ACTION", "ART_REVIEW", "PAUSE_SHORT", "PAUSE_UNVERIFIED", "UNKNOWN_SOURCE", "BAD_CUTAWAY"}:
             continue
         segment = " 到 ".join(str(t) for t in (issue.get("from"), issue.get("line")) if t)
         watch.append(f"{segment or '全片'}  {str(issue['detail'])[:320]}")
@@ -404,20 +573,23 @@ class ReviewRenderTool(BaseTool):
                    "qc": report.to_dict()}
         if self.plan:
             fields = ("line", "at_s", "duration_s", "shown", "shown_layout", "shown_asset", "revision_take",
-                      "current_caption", "transition", "headline", "shown_text", "editable_art")
+                      "current_caption", "transition", "headline", "shown_text", "editable_art", "picture_source",
+                      "overlay_action", "overlay_method")
             current = {row["line"]: {k: row.get(k) for k in fields}
                        for row in _script_rows(self.plan, self.sourcing, ctx)}
             if self.previous is not None:
                 payload["changed_shots"] = [row for key, row in current.items() if row != self.previous.get(key)]
             self.previous = current
+        shot_frames = {}
         try:
-            pages, _ = frame_sheets(Path(result.path), ctx.timeline, ctx.workdir / f"frames_v{version}.jpg", dense=True)
+            pages, _ = frame_sheets(Path(result.path), ctx.timeline, ctx.workdir / f"frames_v{version}.jpg",
+                                    dense=True, shot_frames=shot_frames)
             payload["frame_pages"] = [str(p) for p in pages]
             payload["frames"] = str(pages[0])
             payload["seen_pages"] = []
         except Exception as exc:  # noqa: BLE001 - frames are best-effort
             payload["frames_error"] = str(exc)[:200]
-        ctx.last_render = payload | {"out": str(result.path)}
+        ctx.last_render = payload | {"out": str(result.path), "shot_frames": shot_frames}
         # The tool reply remains in history. A permanent "seen_pages: []"
         # contradicts later views, and the provider does not need local paths.
         public = {k: v for k, v in payload.items() if k not in ("frames", "frame_pages", "seen_pages")}
@@ -647,6 +819,9 @@ def _action_shot(clip, line: dict, meta: AssetMeta | None) -> bool:
     if _MOTION_TASK.search(str(line.get("viewer_task") or "")):
         return True
     source = (meta.generator if meta else "") or ""
+    if ((line.get("visual") or {}).get("overlay_action") and source in ("", "ai_image")
+            and clip.asset_id == f"s_{line['id']}"):
+        return True
     if source:
         return (source == "ai_video" or source.startswith("animation:")
                 and source.partition(":")[2] in _ACTION_ANIMATIONS)
@@ -699,12 +874,19 @@ def _review_guard(before: Timeline, after: Timeline, plan: dict,
                 (.32 <= c.style.pos_y <= .68 and c.style.font_size > 64)):
             return "avoid large central overlays on footage; use a short annotation in verified free space"
     lines = {f"c_{ln['id']}": ln for ln in plan.get("lines", [])}
+    protected = {c.id: c.asset_id for _, c in before.video_clips()
+                 if original_only(lines.get(c.id, {}).get("visual"))}
+    if protected and {c.id: c.asset_id for _, c in after.video_clips() if c.id in protected} != protected:
+        return "不能直接替换或删除要求原件的镜头。"
     # Direct replacement bypasses the resource tool's provenance, scope,
     # duration and action checks. Only resource_line can swap a take.
     if approved_copy is not None:
         original = {c.id: c.asset_id for _, c in before.video_clips()}
         if {c.id: c.asset_id for _, c in after.video_clips()} != original:
             return "换画面请使用 resource_line，不能直接替换、新增或删除主镜。"
+    if approved_copy is not None and plan.get("wordless_art") is True and any(
+            text.strip() and not old.strip() for _, _, text, old in added):
+        return "用户要求无字动画，请保留无字画面。"
     for start, end, text, old in added:
         compact = re.sub(r"\W", "", text)
         for _, picture in after.video_clips():
@@ -888,7 +1070,7 @@ class ResourceLineTool(BaseTool):
         "Get a different picture for one line and put it in place of the current one. "
         "visual uses the plan's visual schema: retrieve_image/retrieve_video {subject, query, description}, "
         "animation {template, params}, text_card {text, kicker?, focus?}, quote_card {quote, translation?, source?, focus?}, "
-        "adjust_illustration {camera?, keys?, pivots?, hide?} only for shots with editable_art, "
+        "adjust_illustration using the available controls only for shots with editable_art, "
         "text_card, count_up, dot_grid and 2-3 item bar_compare support visual.layout (photo or poster) "
         "and visual.art_asset (project image id, required for photo). "
         "frame_still {from, at, zoom?, focus?} (local detail) or {from, at, headline, theme?} (full-frame title) "
@@ -912,6 +1094,7 @@ class ResourceLineTool(BaseTool):
         self.lines = {ln["id"]: ln for ln in plan.get("lines") or []}
         self.sourced = {f"s_{row['id']}": row for row in (sourcing or {}).get("lines") or []}
         self.local_visuals = bool(plan.get("local_visuals"))
+        self.wordless_art = plan.get("wordless_art") is True
         self.no_stock = bool(plan.get("no_stock"))
         self.excluded_generation = plan.get("excluded_generation") or []
         self.real_time = bool(plan.get("real_time"))
@@ -926,7 +1109,7 @@ class ResourceLineTool(BaseTool):
         self.searches: dict[str, int] = {}
 
     def _adjust_art(self, ctx: ToolContext, line: dict, clip, edit: dict) -> dict:
-        """Re-time or re-frame the actual take without re-authoring its drawing."""
+        """Adjust the active illustration using only the exposed layers and controls."""
         from va.agent.illustration import proof
         from va.sourcing.artwork import prepare
 
@@ -936,11 +1119,12 @@ class ResourceLineTool(BaseTool):
         art = self.art_takes.get(clip.asset_id)
         if clip.asset_id == f"s_{line['id']}" and (line.get("visual") or {}).get("template") == "illustration":
             art = line["visual"].get("params")
-        if not art:
+        if not art or "program" in art or not art.get("layers"):
             raise ValueError("当前版本无可编辑图层，请保留画面。")
-        if edit.keys() - {"type", "camera", "keys", "pivots", "hide"} or not (
-                "camera" in edit or edit.get("keys") or edit.get("pivots") or edit.get("hide")):
-            raise ValueError("只允许改 camera、keys、pivots 或 hide。")
+        controls = {"keys", "offsets", "bindings", "pivots", "hide", "vertices"}
+        if edit.keys() - controls - {"type", "camera"} or not (
+                "camera" in edit or any(edit.get(k) for k in controls)):
+            raise ValueError("只允许改 camera、keys、offsets、bindings、pivots、vertices 或 hide。")
         original = prepare(art)
         params = prepare(original)
         if "camera" in edit:
@@ -950,12 +1134,34 @@ class ResourceLineTool(BaseTool):
             params.pop("camera_end", None)
         keys = edit.get("keys", {})
         layers = {layer["id"]: layer for layer in params["layers"]}
+        vertices = edit.get("vertices", {})
+        if vertices or not isinstance(vertices, dict):
+            editable = _editable_vertices(params["layers"])
+            if not isinstance(vertices, dict) or vertices.keys() - editable.keys():
+                raise ValueError("只能修改 outlines 中已列出的轮廓。")
+            for name, points in vertices.items():
+                shape = layers[name]["shapes"][0]
+                start = 3 if shape[0] == "line" else 2
+                if (not isinstance(points, list) or not (4 if start == 3 else 6) <= len(points) <= 32
+                        or len(points) % 2 or not all(type(v) in (int, float) for v in points)):
+                    raise ValueError("vertices 需要 2 至 16 对原画坐标，多边形至少 3 对。")
+                shape[start:] = points
         if not isinstance(keys, dict) or keys.keys() - layers.keys() or not all(keys.values()):
             raise ValueError("请按当前 layers 中的层名填写非空关键帧。")
         for name, poses in keys.items():
             if not isinstance(poses, list) or len(poses) > 24:
                 raise ValueError("每层只能有 1 至 24 帧。")
             layers[name]["keys"] = [_pose_numbers(k) for k in poses]
+        offsets = edit.get("offsets", {})
+        if not isinstance(offsets, dict) or offsets.keys() - layers.keys() or offsets.keys() & keys.keys():
+            raise ValueError("offsets 只接受已有层名，同一层不能同时替换 keys。")
+        for name, delta in offsets.items():
+            values = _pose_numbers(delta)
+            if len(values) != 2 or not all(type(v) in (int, float) and -2200 <= v <= 2200 for v in values):
+                raise ValueError("offsets 需要两个有限的原画位移量。")
+            for pose in layers[name]["keys"]:
+                pose[1] += values[0]
+                pose[2] += values[1]
         pivots = edit.get("pivots", {})
         if not isinstance(pivots, dict) or pivots.keys() - layers.keys():
             raise ValueError("旋转中心只能使用当前画面中的层名。")
@@ -964,11 +1170,15 @@ class ResourceLineTool(BaseTool):
         hidden = edit.get("hide", [])
         if (not isinstance(hidden, list) or len(hidden) > len(layers)
                 or not all(isinstance(name, str) and name in layers for name in hidden)
-                or set(hidden).intersection(keys) or set(hidden).intersection(pivots)):
+                or set(hidden).intersection(keys.keys() | pivots.keys() | offsets.keys() | vertices.keys())):
             raise ValueError("hide 只能填写本镜无需动作的已有层名。")
         for name in hidden:
             layers[name]["keys"] = [[0, 0, 0, 0, 1, 0]]
         params = prepare(params)
+        if "bindings" in edit:
+            from va.sourcing.art_constraints import align
+
+            params = align(params, edit["bindings"])
         if params == original:
             raise ValueError("动作和机位没有变化。")
         _, defects = proof({line["id"]: params}, (ctx.timeline.format.width, ctx.timeline.format.height))
@@ -1035,6 +1245,20 @@ class ResourceLineTool(BaseTool):
         if any(t.id == "original" and c.id == f"live_{lid}" for t, c in ctx.timeline.audio_clips()):
             return ToolResult(False, error=f"{clip_id} has linked production sound; ask before replacing it")
         visual = dict(args["visual"]) if isinstance(args.get("visual"), dict) else {}
+        prior = line.get("visual") or {}
+        if self.automatic and _program_take(line, clip, self.sourced.get(f"s_{lid}", {})):
+            return ToolResult(False, error="程序动画需在绘制阶段返修。保留本镜，记录具体问题与成片秒数。")
+        protected = original_only(prior) or original_only(self.sourced.get(f"s_{lid}"))
+        if protected:
+            if prior.get("type") not in ("retrieve_image", "retrieve_video") or visual.get("type") != prior["type"]:
+                return ToolResult(False, error="本镜必须保留指定原件。仅检索镜可以重新查找同类型的原件。")
+            # A fresh query may improve recall, but keep the original event
+            # description and its constraints when ranking the new results.
+            visual = {**prior, "original_only": True, "fallbacks": []}
+            query = args["visual"].get("query")
+            if isinstance(query, str) and query.strip():
+                visual["query"] = query.strip()
+                visual["description"] = " ".join(str(prior.get(k) or "") for k in ("query", "description")).strip()
         if visual.get("type") in self.excluded_generation:
             return ToolResult(False, error="this generation source was disabled in the brief")
         if not visual.get("type"):
@@ -1043,6 +1267,8 @@ class ResourceLineTool(BaseTool):
         if visual.get("type") == "user":
             return ToolResult(False, error="user footage is placed by the plan; pick another source type")
         adjusted = visual["type"] == "adjust_illustration"
+        if "overlay_action" in visual or "overlay_method" in visual:
+            return ToolResult(False, error="生成底图与活动前景在分镜阶段设计，审片无法重新绘制这组合成。")
         if adjusted:
             try:
                 visual = self._adjust_art(ctx, line, clip, visual)
@@ -1090,7 +1316,9 @@ class ResourceLineTool(BaseTool):
             if self.searches.get(lid, 0) >= 2:
                 return ToolResult(False, error="本镜已检索两次。保留最合适的版本，说明缺少的动作，不再重搜。")
             self.searches[lid] = self.searches.get(lid, 0) + 1
-        attempt = {**line, "_offline": self.local_visuals, "_no_stock": self.no_stock, "visual": {**visual, "fallbacks": []}, "est_sec": ticks_to_sec(slot),
+        attempt = {**line, "_offline": self.local_visuals, "_no_stock": self.no_stock,
+                   "_wordless_art": self.wordless_art,
+                   "visual": visual if protected else {**visual, "fallbacks": []}, "est_sec": ticks_to_sec(slot),
                    "_excluded_generation": excluded,
                    "_size": [ctx.timeline.format.width, ctx.timeline.format.height]}
         # Keep previous versions' files intact, even when replacing the same line twice.
@@ -1106,6 +1334,9 @@ class ResourceLineTool(BaseTool):
         if res.get("status") != "ready":
             return ToolResult(True, json.dumps({"ok": False, "line": lid, "attempts": res.get("attempts")},
                                                ensure_ascii=False))
+        if protected and (generated_picture(res) or res.get("origin") != "retrieved"
+                          or not (res.get("rights") or {}).get("page")):
+            return ToolResult(False, error="无法核对原件的来源，已保留原镜头。")
         path = Path(res["path"])
         aid = f"r_{lid}_v{ctx.timeline.version + 1}"
         if aid in ctx.assets:  # another take after undo can reuse this version number
@@ -1293,6 +1524,280 @@ class NoteQuestionTool(BaseTool):
                                             "note": "保留待确认的片段，继续检查其他问题。"}, ensure_ascii=False))
 
 
+class ReviewFinishTool(FinishTool):
+    """Keep observations separate from user questions and the public summary."""
+
+    parameters = {**FinishTool.parameters, "properties": {
+        **FinishTool.parameters["properties"],
+        "findings": {"type": "array", "items": {"type": "object", "properties": {
+            "line": {"type": "string"}, "kind": {"enum": ["picture", "text"], "type": "string"},
+            "problem": {"type": "string", "maxLength": 320},
+        }, "required": ["line", "kind", "problem"]}},
+        "resolutions": {"type": "array", "items": {"type": "object", "properties": {
+            "id": {"type": "string"}, "verdict": {"enum": ["fixed", "false_positive"], "type": "string"},
+            "at_s": {"type": "number"}, "evidence": {"type": "string", "minLength": 6, "maxLength": 320},
+        }, "required": ["id", "verdict", "at_s", "evidence"]}},
+    }}
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _records(payload: dict, key: str) -> list[dict]:
+    rows = payload.get(key)
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _review_key(plan: dict, timeline: Timeline) -> str:
+    # The assembler uses project_id="animatic" for many unrelated films.
+    return _digest([timeline.project_id, plan.get("project_id"), plan.get("direction_id"), plan.get("title")])
+
+
+def _shot_tasks(plan: dict) -> dict:
+    return {line["id"]: _digest([line.get("beat_id"), line.get("viewer_task") or line.get("narration")])
+            for line in plan.get("lines") or [] if isinstance(line, dict) and isinstance(line.get("id"), str)}
+
+
+def _legacy_findings(summary: str, timeline: Timeline) -> list[dict]:
+    """Only migrate explicitly pending, numbered observations from a public needs_review summary."""
+    ordered = sorted((clip for _, clip in timeline.video_clips()), key=lambda c: c.tl_start)
+    pending = re.compile(r"(?<![无不])(?:需(?:要)?|待)(?:继续)?(?:处理|复核|修复|修改|调整|补拍|解决)"
+                         r"|(?:未|没有|未能)(?:解决|修复|处理|生效|修好)")
+    result = []
+    section = False
+    for sentence in re.split(r"[。！？\n]", summary):
+        # A labelled list may follow a sentence about successful fixes. Don't
+        # interpret the earlier shot numbers, or a routine listening reminder.
+        heading = re.search(r"(?<![无不])(?:需(?:要)?|待)(?:处理|复核|修复|修改|调整|解决)\s*[:：]", sentence)
+        section = bool(heading or (section and re.match(r"\s*(?:另有|另外|还有|以及)?\s*第", sentence)))
+        if heading:
+            sentence = sentence[heading.end():]
+        for item in re.split(r"[；;](?=\s*第)|[，,]但(?=第)", sentence):
+            if not section and not pending.search(item):
+                continue
+            shot = re.search(r"第\s*(\d{1,4})\s*镜", item)
+            if not shot or not 1 <= int(shot[1]) <= len(ordered):
+                continue
+            line = ordered[int(shot[1]) - 1].id.removeprefix("c_")
+            problem = item[shot.end():].strip(" ，,：:")
+            if re.search(r"回听|声音|音频|音乐|音效|授权|隐私|许可|版权", problem):
+                continue
+            if problem and not re.match(r"已(?:经)?(?:修|改|调整|解决|处理|确认)", problem):
+                result.append({"line": line, "kind": "text" if "字幕" in problem else "picture",
+                               "problem": problem[:320]})
+    return result
+
+
+def load_previous_review(out: Path) -> dict | None:
+    """Read the existing cut before reassembly overwrites its timeline. Never consult model traces."""
+    try:
+        old = json.loads((out / "review.json").read_text(encoding="utf-8"))
+        if not isinstance(old, dict):
+            return None
+        if "review_key" in old:
+            return {key: old.get(key) for key in ("review_key", "findings", "resolutions")}
+        if old.get("status") != "needs_review" or not isinstance(old.get("summary"), str):
+            return None
+        plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+        cut = json.loads((out / "animatic.json").read_text(encoding="utf-8"))
+        timeline = Timeline.model_validate(cut["timeline"])
+        if isinstance(plan, dict):
+            tasks = _shot_tasks(plan)
+            rows = [dict(row, task=tasks[row["line"]]) for row in _legacy_findings(old["summary"], timeline)
+                    if row["line"] in tasks]
+            return {"review_key": _review_key(plan, timeline), "findings": rows}
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+
+
+def _shot_proof(ctx: ToolContext, lid: str, kind: str, hashes: dict) -> dict:
+    """Compare the local edit and the rendered pixels. Moving a file or retiming another shot isn't a fix."""
+    samples = (ctx.last_render or {}).get("shot_frames", {}).get(lid)
+    clips = {clip.id: clip for _, clip in ctx.timeline.video_clips()}
+    clip = clips.get(f"c_{lid}")
+    if not clip or not samples:
+        return {}
+    if kind == "text":
+        start, end = clip.tl_start, clip.tl_start + clip.tl_dur
+        caps = ctx.timeline.captions
+        content = [(cue.text, cue.start - start, cue.end - start, caps.style.model_dump())
+                   for cue in caps.cues if caps.enabled and caps.burn_in and cue.end > start and cue.start < end]
+        content.extend((c.text, c.tl_start - start, c.tl_dur, c.style and c.style.model_dump())
+                       for _, c in ctx.timeline.overlay_clips() if c.tl_start < end and c.tl_start + c.tl_dur > start)
+    else:
+        def source(picture):
+            path = ctx.assets[picture.asset_id].path
+            if path not in hashes:
+                with Path(path).open("rb") as f:
+                    hashes[path] = hashlib.file_digest(f, "sha256").hexdigest()
+            return hashes[path], picture.model_dump(include={
+                "kind", "src_in", "src_out", "tl_dur_ticks", "speed", "camera", "transform",
+                "filters", "opacity", "fade_in", "fade_out", "transition"})
+
+        try:
+            content = [source(clip)] + [(cut.offset, cut.src_in, cut.duration, source(clips[cut.source]))
+                                        for cut in clip.cutaways]
+        except (KeyError, OSError):
+            return {}
+    return {"input": _digest(content), "frames": _digest([stamp for _, stamp in samples])}
+
+
+class _ReviewFindings:
+    """Carry only matching shot tasks, retaining unresolved items outside a targeted revision."""
+
+    def __init__(self, ctx: ToolContext, plan: dict, sourcing: dict, rows: list[dict],
+                 previous: dict | None, scope: set[str] | None):
+        self.ctx, self.scope = ctx, scope
+        self.key = _review_key(plan, ctx.timeline)
+        self.tasks = _shot_tasks(plan)
+        sourced = {row["id"]: row for row in sourcing.get("lines") or []}
+        clips = {c.id: c for _, c in ctx.timeline.video_clips()}
+        self.programs = {row["id"] for row in plan.get("lines") or []
+                         if _program_take(row, clips.get(f"c_{row['id']}"), sourced.get(row["id"], {}))}
+        self.overlays = {row["line"]: (row["overlay_method"], row["art_review"]) for row in rows
+                         if row.get("overlay_method") in _COMPOSITIONS and row.get("art_review")}
+        self.open, self.closed, self.hashes = {}, {}, {}
+        if isinstance(previous, dict) and previous.get("review_key") == self.key:
+            for item in _records(previous, "findings"):
+                self._add(item)
+            for row in _records(previous, "resolutions"):
+                if item := self._item(row.get("finding")):
+                    # Reassembling the original plan may bring back a previously replaced shot.
+                    if (row.get("verdict") == "fixed" and item.get("proof")
+                            and self._proof(item) == item["proof"]):
+                        self.open[item["id"]] = item
+                    else:
+                        self.closed[item["id"]] = row
+        for issue in _records(plan, "issues"):
+            if issue.get("code") == "PROGRAM_REVIEW":
+                self._art_issue({"line": issue.get("line"), "kind": "picture", "code": "PROGRAM_REVIEW",
+                                 "problem": issue.get("detail") or "程序动画的画面仍需复核。"})
+        for lid, (method, note) in self.overlays.items():
+            self._art_issue({"line": lid, "kind": "picture", "code": "OVERLAY_REVIEW",
+                             "overlay_method": method, "problem": note})
+
+    def _art_issue(self, row):
+        if item := self._item(row):
+            prior = self.closed.get(item["id"])
+            if not prior or not prior.get("proof") or prior["proof"] != self._proof(item):
+                self._add(item)
+
+    def _item(self, row) -> dict | None:
+        if not isinstance(row, dict):
+            return None
+        lid, kind, problem = row.get("line"), row.get("kind"), row.get("problem")
+        if (not isinstance(lid, str) or lid not in self.tasks or kind not in ("picture", "text")
+                or not isinstance(problem, str) or not problem.strip() or row.get("task", self.tasks[lid]) != self.tasks[lid]):
+            return None
+        problem = problem.strip()[:320]
+        item = {"id": _digest([lid, kind, problem])[:16], "line": lid, "kind": kind, "problem": problem,
+                "task": self.tasks[lid], "proof": row.get("proof") if isinstance(row.get("proof"), dict) else {}}
+        if row.get("code") == "PROGRAM_REVIEW":
+            if lid not in self.programs:
+                return None
+            item["code"] = "PROGRAM_REVIEW"
+        elif row.get("code") == "OVERLAY_REVIEW":
+            if self.overlays.get(lid) != (row.get("overlay_method"), problem):
+                return None
+            item.update(code="OVERLAY_REVIEW", overlay_method=row["overlay_method"])
+        return item
+
+    def _proof(self, item):
+        return _shot_proof(self.ctx, item["line"], item["kind"], self.hashes)
+
+    def _add(self, row):
+        if item := self._item(row):
+            # Old summaries lack frame hashes. Establish the baseline at this first render.
+            item["proof"] = item["proof"] or self._proof(item)
+            self.open.setdefault(item["id"], item)
+            self.closed.pop(item["id"], None)
+
+    def _in_scope(self, lid):
+        return self.scope is None or lid in self.scope
+
+    def prompt(self) -> str:
+        rows = [{k: row[k] for k in ("id", "line", "kind", "problem")}
+                for row in self.open.values() if self._in_scope(row["line"])]
+        if not rows:
+            return ""
+        return ("待复核项（旧秒数只作参考，请按本版镜号重新定位）。逐条核对，未解决的保留。"
+                "在 finish.resolutions 按 id 报告已排除的问题，evidence 描述实际看见什么，at_s 用本镜终版抽帧标注的秒数。"
+                "仅当本镜对应画面或字幕确有变化才可填 verdict=fixed。若原判断有误，先用 inspect_action 查看本镜，"
+                "再用 verdict=false_positive 引用密集抽帧的具体秒数，说明反证，不要声称修改过。\n"
+                + json.dumps(rows, ensure_ascii=False) + "\n")
+
+    def _resolve(self, reply):
+        if not isinstance(reply, dict) or not isinstance(reply.get("id"), str):
+            return
+        item = self.open.get(reply["id"])
+        if not item or not self._in_scope(item["line"]):
+            return
+        at, verdict, evidence = reply.get("at_s"), reply.get("verdict"), reply.get("evidence")
+        if (type(at) not in (float, int) or not 0 <= at < math.inf or verdict not in ("fixed", "false_positive")
+                or not isinstance(evidence, str) or len(evidence.strip()) < 6):
+            return
+        lid = item["line"]
+        clip = next((c for _, c in self.ctx.timeline.video_clips() if c.id == f"c_{lid}"), None)
+        if not clip or not ticks_to_sec(clip.tl_start) <= at < ticks_to_sec(clip.tl_start + clip.tl_dur):
+            return
+        render = self.ctx.last_render
+        dense = at in render.get("seen_action_times", ())
+        proof = self._proof(item)
+        if verdict == "fixed":
+            if not dense and not any(round(t, 2) == at for t, _ in render["shot_frames"].get(lid, [])):
+                return
+            if not all(proof.get(k) and item["proof"].get(k) and proof[k] != item["proof"][k]
+                       for k in ("input", "frames")):
+                return
+        elif not dense:
+            return
+        self.closed[item["id"]] = {"finding": self.open.pop(item["id"]), "verdict": verdict, "at_s": at,
+                                   "evidence": evidence.strip()[:320], "proof": proof,
+                                   "version": self.ctx.timeline.version}
+
+    def finish(self, result, verified: bool, flagged: dict | None = None) -> dict:
+        replaced = {c.id.removeprefix("c_") for _, c in result.timeline.video_clips()
+                    if c.asset_id != "s_" + c.id.removeprefix("c_")}
+        self.open = {key: item for key, item in self.open.items()
+                     if item.get("code") not in ("PROGRAM_REVIEW", "OVERLAY_REVIEW") or item["line"] not in replaced}
+        carried = set(self.open)
+        rejected = False
+        if verified:
+            args = self.ctx.events[-1].get("args") or {}
+            for reply in _records(args, "resolutions"):
+                self._resolve(reply)
+                rejected |= isinstance(reply.get("id"), str) and reply["id"] in self.open
+            rows = _records(args, "findings")
+            if not rows and args.get("status") == "needs_review" and isinstance(result.summary, str):
+                known = {item["line"] for item in self.open.values()}
+                rows = [row for row in _legacy_findings(result.summary, result.timeline) if row["line"] not in known]
+            for row in rows:
+                if isinstance(row.get("line"), str) and self._in_scope(row["line"]):
+                    self._add({k: row.get(k) for k in ("line", "kind", "problem")})
+            if flagged:
+                for _, clip in result.timeline.video_clips():
+                    if clip.id in flagged and flagged[clip.id] == clip.asset_id:
+                        self._add({"line": clip.id.removeprefix("c_"), "kind": "picture",
+                                   "problem": "请确认动作能否看清。保留了当前画面，没有用额外的文字说明动作结果。"})
+        reversals = [row for key, row in self.closed.items()
+                     if key in carried and key not in self.open and row.get("verdict") == "false_positive"]
+        if reversals or (self.open and (result.status == "done" or rejected)):
+            numbers = {c.id.removeprefix("c_"): i for i, c in enumerate(
+                sorted((c for _, c in result.timeline.video_clips()), key=lambda c: c.tl_start), 1)}
+            # Don't repeat a purported repair when the evidence only supports
+            # withdrawing an observation, or when an open finding contradicts it.
+            notes = [f"复看第 {numbers[row['finding']['line']]} 镜（{row['at_s']} 秒）后撤回原判断。"
+                     f"{row['evidence'].rstrip('。')}。" for row in reversals]
+            if self.open:
+                result.status = "needs_review"
+                notes.append("以下画面仍需复核。")
+                notes.extend(f"第 {numbers[row['line']]} 镜，{row['problem'].rstrip('。')}。"
+                             for row in list(self.open.values())[:4] if row["line"] in numbers)
+            result.summary = "".join(notes)
+        return {"review_key": self.key, "findings": list(self.open.values()), "resolutions": list(self.closed.values())}
+
+
 @dataclass
 class ReviewResult:
     status: str
@@ -1303,6 +1808,7 @@ class ReviewResult:
     resourced: list[dict] = field(default_factory=list)
     turns: int = 0
     ops_calls: int = 0
+    review_state: dict = field(default_factory=dict)
 
 
 class ReviewEditor(Editor):
@@ -1385,6 +1891,11 @@ class ReviewEditor(Editor):
                 # the overview pairs, excluding brief and appended action sheets.
                 offset = int(parts is self.first_message)
                 self.overview = (render, parts[offset:offset + 2 * (stop - start)])
+        if (last >= 0 and current and self.action_view and self.action_view[0] is current
+                and messages[last]["content"] is parts):
+            # A tool request, even at this version number, isn't a viewed image.
+            current.setdefault("seen_action_times", set()).update(
+                t for batch in self.actions for t in batch["times_s"])
         out = []
         for i, m in enumerate(messages):
             if _has_image(m):
@@ -1466,7 +1977,8 @@ def _unverified_replacement(before: Timeline, after: Timeline, automatic: bool) 
 def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dict[str, AssetMeta],
            renderer, workdir: Path, fill_line=None, max_turns: int = 6, max_usd: float = 0.5,
            qc_fn=run_qc, task: str | None = None, scope: set[str] | None = None,
-           brief: dict | None = None, pending_questions: list[Question] | None = None) -> ReviewResult:
+           brief: dict | None = None, pending_questions: list[Question] | None = None,
+           previous_review: dict | None = None) -> ReviewResult:
     """Render, look, fix. Returns the reviewed timeline (the input is not modified).
 
     task: the user's feedback (va revise). With a task the Editor does what the user asked
@@ -1476,10 +1988,14 @@ def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dic
     ctx = ToolContext(store=store, project_id=timeline.project_id, workdir=workdir, renderer=renderer, qc_fn=qc_fn)
     render = ReviewRenderTool(plan, sourcing)
     first = render.run(ctx, {"reason": "first look"})
+    rows = _script_rows(plan, sourcing, ctx)
+    findings = _ReviewFindings(ctx, plan, sourcing, rows, previous_review, scope)
     if not first.ok:
-        return ReviewResult("skipped", timeline, assets, f"review skipped: {first.error}")
+        skipped = ReviewResult("skipped", timeline, assets, f"review skipped: {first.error}")
+        skipped.review_state = findings.finish(skipped, False)
+        return skipped
     asker = NoteQuestionTool(pending_questions)
-    from va.agent.tools import ApplyOpsTool, FinishTool, GetQcTool, GetTimelineTool
+    from va.agent.tools import ApplyOpsTool, GetQcTool, GetTimelineTool
 
     scoped = _scope_check(timeline, scope) if scope is not None else None
     from va.skills import _clauses
@@ -1500,7 +2016,7 @@ def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dic
                              flagged=flagged)
 
     tools: list[BaseTool] = [GetTimelineTool(), ApplyOpsTool(check), UndoTool(asker), render, InspectFramesTool(), InspectActionTool(),
-                             GetQcTool(), asker, FinishTool()]
+                             GetQcTool(), asker, ReviewFinishTool()]
     if fill_line is not None:
         tools.insert(2, ResourceLineTool(plan, fill_line, workdir / "resourced", scope=scope,
                                          sourcing=sourcing, questions=asker, automatic=not task,
@@ -1539,14 +2055,28 @@ def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dic
         sources += ("这些决定仍在等待用户回答。保留涉及的片段，不要重复提问或把本轮其他反馈视作同意。\n"
                     + json.dumps(unanswered, ensure_ascii=False) + "\n")
 
-    rows = _script_rows(plan, sourcing, ctx)
-    if fill_line is not None and any(row.get("editable_art") for row in rows):
-        sources += _ART_EDIT
+    for row in rows:
+        if row.get("overlay_method") in _COMPOSITIONS:
+            # The scoped findings below already include outstanding notes.
+            # Never repeat a dismissed observation as a new warning.
+            row.pop("art_review", None)
+    if findings.programs:
+        sources += ("program_animation 是程序绘制的动画，没有可编辑图层。可照常剪辑，"
+                    "除非用户明确要求换镜，否则保留画面并把需要重绘的问题记入 findings。\n")
+    sources += findings.prompt()
+    editable = fill_line is not None and any(row.get("editable_art") for row in rows)
+    if editable:
+        from va.agent.illustration import BINDING_GUIDE
+
+        sources += _ART_EDIT + BINDING_GUIDE
+        if any(row.get("editable_art", {}).get("outlines") for row in rows):
+            sources += _OUTLINE_EDIT
         if fixed_camera:
-            sources += "本次机位已锁定，adjust_illustration 只接受 keys、pivots 和 hide。\n"
+            sources += "本次机位已锁定，adjust_illustration 不接受 camera。\n"
     else:
         for row in rows:
             row.pop("editable_art", None)
+    script = json.dumps(rows, ensure_ascii=False, indent=None if editable else 1)
     content = [
         {"type": "text", "text": (
             sources
@@ -1555,7 +2085,7 @@ def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dic
                if brief else "")
             + _story_context(plan)
             + (_watchpoints(plan) + review_reading_runs(rows, brief) if not task and scope is None else "")
-            + f"脚本与剪辑意图。caption 是原稿，current_caption 是本轮开始时的字幕。重渲染后以 changed_shots、最新时间线和帧图为准。\n{json.dumps(rows, ensure_ascii=False, indent=1)}\n\n"
+            + f"脚本与剪辑意图。caption 是原稿，current_caption 是本轮开始时的字幕。重渲染后以 changed_shots、最新时间线和帧图为准。\n{script}\n\n"
             f"时间线：\n{timeline_digest(ctx.timeline)}\n\n"
             f"QC：{json.dumps(first.meta['qc'], ensure_ascii=False)}\n\n"
             + (f"本轮仅可改动 {sorted(scope)} 内的内容。不要改整条轨或其他行引用的插镜来源。\n\n"
@@ -1606,14 +2136,7 @@ def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dic
         result.summary = "这次修改没能完成复核，已保留审片前的版本。请检查预览。"
     elif result.status == "budget_exhausted" and result.timeline.version == timeline.version:
         result.summary = "审片尚未完成，保留了原来的版本。请检查预览。"
-    if result.status == "done" and flagged:
-        shots = sorted((c for _, c in result.timeline.video_clips()), key=lambda c: c.tl_start)
-        unresolved = [str(i) for i, c in enumerate(shots, 1)
-                      if c.id in flagged and flagged[c.id] == c.asset_id]
-        if unresolved:
-            result.status = "needs_review"
-            result.summary = (f"请确认第 {'、'.join(unresolved)} 镜的动作能否看清。"
-                              "保留了当前画面，没有用额外的文字说明动作结果。")
+    state = findings.finish(result, verified, flagged)
     adopted = {c.asset_id for _, c in result.timeline.all_clips()}
     resourced = [{k: v for k, v in e.items() if k != "editable_art"}
                  for e in ctx.events if e.get("tool") == "resource_line" and e.get("line")
@@ -1621,10 +2144,11 @@ def review(llm: LLM, plan: dict, sourcing: dict, timeline: Timeline, assets: dic
     kept = {key: meta for key, meta in ctx.assets.items() if key in assets or key in adopted}
     (workdir / "review_trace.json").write_text(json.dumps({
         "status": result.status, "turns": result.turns, "ops_calls": result.ops_calls, "summary": result.summary,
+        **state,
         "image_labels": editor.image_labels, "turn_notes": editor.turn_notes,
         "skills_used": selected, "events": ctx.events, "messages": _strip_images(result.messages)}, ensure_ascii=False, indent=2), encoding="utf-8")
     return ReviewResult(result.status, result.timeline, kept, result.summary, asker.questions, resourced,
-                        result.turns, result.ops_calls)
+                        result.turns, result.ops_calls, state)
 
 
 def _has_image(message: dict) -> bool:

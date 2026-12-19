@@ -127,7 +127,7 @@ UNDERSTAND_PROMPT = """素材卡（共 {n} 个）：
   "usable_visuals": [{{"asset": "a1", "what": "可用的画面", "seconds": 估计可用秒数}}],
   "key_facts": ["用户写下的具体信息，原样保留（如：卖点1 续航 12 小时；首发价 1299 元，周年庆 999 元）"],
   "likely_genre": "最可能的片子类型（一句话描述）",
-  "genre_key": "类型代号，只能是 investigative / explainer / story / vlog / commercial / opinion 之一",
+  "genre_key": "从类型规则中选一个代号，其他形式用 general",
   "gaps": ["缺什么"],
   "enrich_plan": [{{"need": "要补什么（画面/背景信息/情节/声音…）", "how": "检索什么、生成什么，或请用户补什么"}}],
     "uncertain": [{{"about": "", "why": "", "options": ["可能性 A", "可能性 B"],
@@ -294,7 +294,7 @@ FIELD_DOC = {
     "platform": "用户指定的发布平台和画幅。只定了画幅就填画幅，不要猜平台。",
     "duration_s": "时长，秒（整数）",
     "genre": "片子类型：调查解说/产品宣传/旅行vlog/活动回顾/教程/观点短片…（第一个词写类型本身，补充说明放后面）",
-    "genre_key": "类型代号：investigative / explainer / story / vlog / commercial / opinion 之一",
+    "genre_key": "类型代号，选自 " + " / ".join(genres.KEYS),
     "thesis": "核心观点或一句话故事",
     "audience": "受众",
     "tone": "调性：克制/热血/温暖/幽默/冷峻…",
@@ -676,7 +676,7 @@ def _action_limit(understanding: dict, brief: Brief, budget: AIBudget | None) ->
     if (understanding.get("asset_kinds") != [] or not budget or "ai_video" not in budget.affordable(0)
             or "ai_video" in generation_exclusions(brief)
             or (brief.fields.get("duration_s") and brief.fields["duration_s"].locked)
-            or (brief.get("genre_key") or understanding.get("genre_key")) not in ("story", "vlog")):
+            or genres.for_brief(brief, understanding).key not in ("story", "vlog")):
         return None
     note = str(brief.get("creative_note") or "")
     visual = str(brief.get("visual") or "")
@@ -928,6 +928,7 @@ DIRECTION_SYSTEM = """你是导演。根据素材理解和 Brief，给第一次�
 用户最先看到 name 和 logline。只读这两句就要能选。标题抓住一个具体动作、意象或疑问，简介再给出接下来的变化或收获。
 用片中独有的细节，避免“方案一”、片型加“版”、给任何题材都能用的口号。别让每个标题都套同一句式。
 hook 写出按下播放后第一眼看到或最先听到的事。可从现场声、动作中途、画面细节、已知事实、人物或问题进入。
+从用户期待的观看或聆听体验出发。第一段就让人感到这条片子的独特之处，保留有意的铺垫、断句或延迟揭晓。
 气氛片可以静静开始，简报可以直接给信息。无需为区别方案强造悬念。用户指定开场时保留它，从后续展开上区分。
 structure 里的每段推进一个动作、发现或感受。让后一段接住前一段，不要把开场、简介、第一段和旁白写成同一句话。
 面向观众的文字中不提方向编号、素材 id、模板名或参数。具体来源写在 visuals，缺口和风险各归其位，没内容的列表留空。
@@ -1112,8 +1113,7 @@ def directions(llm: LLM, understanding: dict, brief: Brief, facts: list[dict] | 
         understanding=json.dumps(und, ensure_ascii=False, indent=1),
         brief=json.dumps(fields, ensure_ascii=False, indent=1),
     )
-    book = genres.pick(_text(brief.get("genre")) or understanding.get("likely_genre"), _text(brief.get("purpose")),
-                       key=_text(brief.get("genre_key")) or understanding.get("genre_key"))
+    book = genres.for_brief(brief, understanding)
     from va.skills import SEQUENCE, guidance
     from va.sourcing import motion
 
